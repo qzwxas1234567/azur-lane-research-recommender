@@ -25,8 +25,24 @@ PR_IDS = tuple(ship["id"] for ship in SHIPS if ship["rarity"] == "pr")
 DR_IDS = tuple(ship["id"] for ship in SHIPS if ship["rarity"] == "dr")
 TARGETS = (*SHIP_IDS, "gear", "mind")
 GEAR = DEVELOPMENT["rainbow_gear"]
+LEVEL_30, FATE = "30等", "天運"
 CATEGORIES = dict(B="資料收集", C="基礎研究", D="定向研發", E="試驗品募集",
                   G="資金募集", H="魔方解析", Q="艦裝解析", T="研究委託")
+
+
+def _ship_goals(rarity, fate):
+    level_30 = DEVELOPMENT[rarity][30]
+    return {LEVEL_30: level_30, FATE: level_30 + fate["additional"] - fate["directed_catchup"]
+            - fate["completion_plan"]}
+
+
+SHIP_GOALS = {rarity: _ship_goals(rarity, fate) for rarity, fate in DEVELOPMENT["fate_simulation"].items()}
+BLUEPRINT_BASELINES = {ship["id"]: SHIP_GOALS[ship["rarity"]][FATE] for ship in SHIPS}
+BLUEPRINT_BASELINES["gear"] = GEAR["default_goal"] * GEAR["per_item"]
+
+
+def ship_goal_selection(rarity, total):
+    return LEVEL_30 if total <= SHIP_GOALS[rarity][LEVEL_30] else FATE
 
 
 @dataclass(frozen=True)
@@ -98,10 +114,12 @@ class Option:
     reward: tuple[float, ...]
     offered: bool
     penalty: int = 1
+    recipient: str | None = None
 
 
 @dataclass(frozen=True)
 class Ranked:
+    rank: int
     option: Option
     score: float
     chosen: float
@@ -138,20 +156,24 @@ class Result:
 def default_profile():
     return {
         "settings": asdict(Settings()),
-        "ships": {s["id"]: asdict(ShipProgress(0, 0, s["default_goal"])) for s in SHIPS},
-        "gear": asdict(GearProgress(0, 0, 4)),
+        "ships": {s["id"]: asdict(ShipProgress(0, 0, SHIP_GOALS[s["rarity"]][FATE])) for s in SHIPS},
+        "gear": asdict(GearProgress(0, 0, GEAR["default_goal"])),
         "deadline": "2027-07-07",
     }
 
 
+def ship_deficit(rarity, progress):
+    invested = DEVELOPMENT[rarity][progress.level]
+    return max(0, progress.goal - invested - progress.blueprints)
+
+
+def gear_deficit(progress):
+    return max(0, (progress.goal - progress.owned) * GEAR["per_item"] - progress.blueprints)
+
+
 def deficits(ships, gear):
-    values = {}
-    for ship in SHIPS:
-        sid = ship["id"]
-        p = ships[sid]
-        initial = DEVELOPMENT[ship["rarity"]][p.level] + p.blueprints
-        values[sid] = max(0, p.goal - initial)
-    values["gear"] = max(0, (gear.goal - gear.owned) * GEAR["per_item"] - gear.blueprints)
+    values = {ship["id"]: ship_deficit(ship["rarity"], ships[ship["id"]]) for ship in SHIPS}
+    values["gear"] = gear_deficit(gear)
     return values
 
 
@@ -236,7 +258,7 @@ def build_options(settings):
             label += f"｜{item['name']}"
         options.append(Option(group, label, selector, tuple(p["name"] for p, _, _ in projects), hours,
                               coins, cubes, parts, weight, kind == "D", rewards(group, hours, ship),
-                              allow_project(settings, kind, hours, coins, cubes, parts)))
+                              allow_project(settings, kind, hours, coins, cubes, parts), recipient=ship))
     return options
 
 
@@ -273,10 +295,10 @@ def mean_side(probability, figures):
     return math.fsum(figure * p for figure, p in zip(figures, probability))
 
 
-def selection_mix(options, raw, cutoff):
-    allowed = [k for k, o in enumerate(options) if o.offered]
-    before = set(allowed[:cutoff])
-    after = set(allowed[cutoff:])
+def selection_mix(options, raw, ranks, cutoff):
+    allowed = [(index, rank) for index, (option, rank) in enumerate(zip(options, ranks)) if option.offered]
+    before = {index for index, rank in allowed if rank <= cutoff}
+    after = {index for index, rank in allowed if rank > cutoff}
     accept = min(1.0, math.fsum(raw[i] for i in before))
     other = math.fsum(raw[i] for i in after)
     hours = mean_side(raw, [o.hours for o in options])
@@ -294,17 +316,28 @@ def selection_mix(options, raw, cutoff):
     return mix, refresh_used, fail
 
 
-def priority(options, settings, factors, *, historical=False):
+def priority(options, settings, factors, *, remaining=None, historical=False):
     pr, dr, gear, mind = weight_scores(settings)
     values = tuple(dr if sid in DR_IDS else pr for sid in SHIP_IDS) + (gear, mind)
     gain = {id(o): sum(m * v * f for m, v, f in zip(o.reward, values, factors)) for o in options}
     cost = {id(o): cost_score(o, settings) for o in options}
+    gaps = {} if remaining is None else remaining
+    groups = {}
+    for option in options:
+        groups.setdefault((option.offered, option.key), []).append(option)
     ratio = 0.0
     seen = set()
     converged = False
     for _ in range(60):
         score = {id(o): gain[id(o)] - ratio * cost[id(o)] * o.penalty / 100 for o in options}
-        ordered = sorted(options, key=lambda o: (not o.offered, -score[id(o)]))
+
+        def by_priority(option):
+            return not option.offered, -score[id(option)], -gaps.get(option.recipient, 0)
+
+        ranked_groups = [sorted(group, key=by_priority) for group in groups.values()]
+        ranked_groups.sort(key=lambda group: by_priority(group[0]))
+        ordered = [option for group in ranked_groups for option in group]
+        ranks = [rank for rank, group in enumerate(ranked_groups, 1) for _ in group]
         raw = first_offer_probabilities(ordered, padded=historical)
         gains = [gain[id(o)] for o in ordered]
         costs = [cost[id(o)] for o in ordered]
@@ -318,7 +351,7 @@ def priority(options, settings, factors, *, historical=False):
             break
         seen.add(cycle)
         ratio = new_ratio
-    mix, refresh, failure = selection_mix(ordered, raw, settings.cutoff)
+    mix, refresh, failure = selection_mix(ordered, raw, ranks, settings.cutoff)
     hours = mean_side(mix, [o.hours for o in ordered])
     per_day = LEGACY["refresh"]["focus_hours"] / hours if hours > 0 else 0.0
     rates = tuple(mean_side(mix, [o.reward[j] for o in ordered]) * per_day for j in range(len(TARGETS)))
@@ -326,15 +359,16 @@ def priority(options, settings, factors, *, historical=False):
                       for k in ("coins", "cubes", "parts"))
     denom = mean_side(mix, costs)
     adjusted = mean_side(mix, gains) / denom * 100 if denom > 0 else 0
-    rows = tuple(Ranked(o, score[id(o)], p) for o, p in zip(ordered, mix) if o.offered)
+    rows = tuple(Ranked(rank, o, score[id(o)], p) for rank, o, p in zip(ranks, ordered, mix) if o.offered)
     return rows, rates, resources, per_day, new_ratio, adjusted, refresh, failure, converged
 
 
 def export_filter(rows, cutoff, fallback):
-    selectors = list(dict.fromkeys(row.option.selector for row in rows))
-    if not selectors:
+    if not rows:
         return ""
-    selectors.insert(min(len(selectors), cutoff), "reset")
+    before = dict.fromkeys(row.option.selector for row in rows if row.rank <= cutoff)
+    after = dict.fromkeys(row.option.selector for row in rows if row.rank > cutoff)
+    selectors = [*before, "reset", *(selector for selector in after if selector not in before)]
     if fallback:
         selectors.append(fallback)
     return " > ".join(selectors)
@@ -343,12 +377,10 @@ def export_filter(rows, cutoff, fallback):
 def simulate(settings, ships, equipment, deadline, today=None):
     start = today or date.today()
     remaining = deficits(ships, equipment)
-    goals = {sid: s.goal for sid, s in ships.items()}
-    goals["gear"] = equipment.goal * GEAR["per_item"]
-    factors = tuple((remaining[s] / goals[s] if goals[s] else 0.0) if settings.use_deficits else 1.0
+    factors = tuple(remaining[s] / BLUEPRINT_BASELINES[s] if settings.use_deficits else 1.0
                     for s in TARGETS[:-1]) + (1.0,)
     rows, rates, resources, attempts, reference, adjusted, refresh, failure, settled = priority(
-        build_options(settings), settings, factors)
+        build_options(settings), settings, factors, remaining=remaining if settings.use_deficits else None)
     left_days = (deadline - start).days
     estimates = []
     for target, name in [*((s["id"], s["name"]) for s in SHIPS), ("gear", GEAR["name"])]:
@@ -369,7 +401,7 @@ def export_csv(result, path):
     with Path(path).open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(["順位", "科研項目", "ALAS 條件", "代碼", "時數", "物資", "魔方", "部件", "分數", "估計選取比"])
-        for rank, row in enumerate(result.rows, 1):
+        for row in result.rows:
             o = row.option
-            writer.writerow([rank, o.label, o.selector, ", ".join(o.codes), o.hours, o.coins, o.cubes,
+            writer.writerow([row.rank, o.label, o.selector, ", ".join(o.codes), o.hours, o.coins, o.cubes,
                              o.parts, round(row.score, 4), round(row.chosen, 5)])

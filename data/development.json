@@ -1,5 +1,9 @@
 {
   "source": "https://wiki.biligame.com/blhx/开发船坞#蓝图需求",
+  "fate_simulation": {
+    "dr": {"additional": 215, "directed_catchup": 150, "completion_plan": 30},
+    "pr": {"additional": 165, "directed_catchup": 100, "completion_plan": 30}
+  },
   "dr": [
     0,
     3,
@@ -71,40 +75,36 @@
       "id": "maximmelmann",
       "name": "馬克斯·英麥曼",
       "rarity": "dr",
-      "upstream": "Max Immelmann",
-      "default_goal": 548
+      "upstream": "Max Immelmann"
     },
     {
       "id": "valparaiso",
       "name": "瓦爾帕萊索",
       "rarity": "dr",
-      "upstream": "Valparaiso",
-      "default_goal": 548
+      "upstream": "Valparaiso"
     },
     {
       "id": "duncan",
       "name": "鄧肯",
       "rarity": "pr",
-      "upstream": "Duncan",
-      "default_goal": 378
+      "upstream": "Duncan"
     },
     {
       "id": "takahashi",
       "name": "高梁",
       "rarity": "pr",
-      "upstream": "Takahashi",
-      "default_goal": 378
+      "upstream": "Takahashi"
     },
     {
       "id": "orage",
       "name": "暴風雨",
       "rarity": "pr",
-      "upstream": "Orage",
-      "default_goal": 378
+      "upstream": "Orage"
     }
   ],
   "rainbow_gear": {
     "name": "試作艦載型Ta 152C-1/R14",
-    "per_item": 50
+    "per_item": 50,
+    "default_goal": 4
   }
 }

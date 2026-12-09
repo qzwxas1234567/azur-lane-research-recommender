@@ -37,7 +37,7 @@ NUMERIC_FIELDS = (
     ("casual", "低頻上線傾向", "0～100。越大越偏向長項目，少開幾次科研。"),
     ("dr_to_pr", "彩船／金船藍圖比", "0 以上。1 張彩船值幾張金船，越大越偏向彩船。"),
     ("gear_to_dr", "彩裝／彩船圖紙比", "0 以上。1 張彩裝值幾張彩船，越大越偏向彩裝。"),
-    ("cutoff", "刷新前接受名次", "正整數。越大，刷新前可接受的項目越多。"),
+    ("cutoff", "刷新前接受名次", "正整數。同名次算一名，越大越晚刷新。"),
     ("max_hours", "最長科研時數", "從 0 小時起，0 為不限。正值越大，可納入越長的項目。"),
 )
 SWITCHES = (
@@ -45,7 +45,7 @@ SWITCHES = (
     ("allow_cubes", "允許消耗魔方", "取消勾選就排除須消耗魔方的項目。"),
     ("allow_parts", "允許消耗強化部件", "取消勾選就排除須交付強化部件的項目。"),
     ("allow_scrap", "允許拆解裝備", "取消勾選就排除須拆解裝備的試驗品募集。"),
-    ("use_deficits", "依剩餘目標調整順位", "按剩餘圖紙比例加權。越接近達標，該圖紙給分越低。"),
+    ("use_deficits", "依剩餘目標調整順位", "按還缺的張數加權，缺越多，該圖紙給分越高。"),
 )
 FALLBACK = {"只選第 9 期": "", "最短（可跨期）": "shortest", "最省（可跨期）": "cheapest"}
 SHIP_COLUMNS = ("level", "blueprints", "goal")
@@ -59,8 +59,11 @@ def load_profile():
     saved = model.load_json(PROFILE)
     for group in ("settings", "gear"):
         default[group].update(saved.get(group, {}))
-    for sid, original in default["ships"].items():
-        original.update(saved.get("ships", {}).get(sid, {}))
+    for ship in model.SHIPS:
+        original = default["ships"][ship["id"]]
+        original.update(saved.get("ships", {}).get(ship["id"], {}))
+        rarity = ship["rarity"]
+        original["goal"] = model.SHIP_GOALS[rarity][model.ship_goal_selection(rarity, original["goal"])]
     default["deadline"] = saved.get("deadline", default["deadline"])
     return default
 
@@ -165,6 +168,10 @@ class ResearchApp:
             messagebox.showwarning(APP_NAME, f"本機設定讀取失敗，暫以預設開啟。\n{exc}", parent=self.root)
             profile = model.default_profile()
         self.fill(profile)
+        for fields in (*self.ship_fields.values(), self.gear_fields):
+            for variable in fields.values():
+                variable.trace_add("write", self.update_differences)
+        self.update_differences()
         self.compute(switch=False)
 
     def configure_style(self):
@@ -200,6 +207,7 @@ class ResearchApp:
         style.map("Accent.TButton", background=[("pressed", "#104E80"), ("active", "#1A74B6")])
         style.configure("Section.TLabel", font=("Microsoft JhengHei UI", 11, "bold"), foreground=INK)
         style.configure("Help.TLabel", font=("Microsoft JhengHei UI", 9), foreground=MUTED)
+        style.configure("Difference.TLabel", font=("Microsoft JhengHei UI", 10, "bold"), foreground=BLUE)
         style.configure("TNotebook", background=NAVY, bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE)
         style.configure("TNotebook.Tab", bordercolor=EDGE, padding=(16, 7))
         style.map("TNotebook.Tab", background=[("selected", PAPER), ("active", ICE), ("!selected", "#D0E4F5")],
@@ -254,37 +262,46 @@ class ResearchApp:
             row=i + 1, column=0, columnspan=2, sticky="w", pady=(5, 0))
 
         progress.columnconfigure(0, weight=1)
-        for j, label in enumerate(("科研艦", "開發等級", "持有藍圖", "目標張數")):
-            ttk.Label(progress, text=label, style="Section.TLabel").grid(row=0, column=j, sticky="w", padx=3)
+        for j, label in enumerate(("科研艦", "開發等級", "持有藍圖", "目標", "藍圖差額")):
+            ttk.Label(progress, text=label, style="Section.TLabel").grid(row=0, column=j, sticky="w", padx=2)
         self.ship_fields = {}
+        self.ship_differences = {}
         for r, ship in enumerate(model.SHIPS, 1):
             ttk.Label(progress, text=ship["name"] + ("（彩）" if ship["rarity"] == "dr" else "（金）")).grid(
-                row=r, column=0, sticky="w", pady=4, padx=3)
-            self.ship_fields[ship["id"]] = self.progress_fields(progress, r, SHIP_COLUMNS)
-        ttk.Separator(progress).grid(row=6, column=0, columnspan=4, sticky="ew", pady=12)
-        for j, label in enumerate(("彩裝（Ta 152）", "持有裝備", "持有圖紙", "目標裝備")):
-            ttk.Label(progress, text=label, style="Section.TLabel").grid(row=7, column=j, sticky="w", padx=3)
-        self.gear_fields = self.progress_fields(progress, 8, GEAR_COLUMNS)
+                row=r, column=0, sticky="w", pady=4, padx=2)
+            choices = tuple(model.SHIP_GOALS[ship["rarity"]])
+            self.ship_fields[ship["id"]], self.ship_differences[ship["id"]] = self.progress_fields(
+                progress, r, SHIP_COLUMNS, goal_choices=choices)
+        ttk.Separator(progress).grid(row=6, column=0, columnspan=5, sticky="ew", pady=12)
+        for j, label in enumerate(("彩裝（Ta 152）", "持有裝備", "持有圖紙", "目標件數", "圖紙差額")):
+            ttk.Label(progress, text=label, style="Section.TLabel").grid(row=7, column=j, sticky="w", padx=2)
+        self.gear_fields, self.gear_difference = self.progress_fields(progress, 8, GEAR_COLUMNS)
         self.deadline = tk.StringVar()
         ttk.Label(progress, text="截止日期").grid(row=9, column=0, sticky="w", padx=3, pady=(16, 0))
         ttk.Entry(progress, textvariable=self.deadline, width=16).grid(
-            row=9, column=1, columnspan=3, sticky="w", padx=3, pady=(16, 0))
-        ttk.Label(progress, text="日期格式 YYYY-MM-DD。目標張數為從零累計的目標。\n"
-                  "藍圖可加上本級已投入的進度，每 10 點折算 1 張。\n"
-                  "裝備目標包含已持有的裝備。", wraplength=455, justify="left").grid(
-                      row=10, column=0, columnspan=4, sticky="w", padx=3, pady=12)
+            row=9, column=1, columnspan=4, sticky="w", padx=3, pady=(16, 0))
+        ttk.Label(progress, text="天運已預扣定向追趕與藍圖補完。\n"
+                  "本級已投入的進度可每 10 點折算 1 張，加到持有藍圖。\n"
+                  "裝備目標包含已持有件數。日期格式 YYYY-MM-DD。", wraplength=377, justify="left").grid(
+                      row=10, column=0, columnspan=5, sticky="w", padx=3, pady=12)
         ttk.Label(progress, text="項目與消耗依第 9 期 ALAS。刷新機率和日均沿用 Excel 的第 5 期參數。",
                   style="Help.TLabel", wraplength=365, justify="left").grid(
-                      row=11, column=0, columnspan=4, sticky="w", padx=3)
+                      row=11, column=0, columnspan=5, sticky="w", padx=3)
 
-    def progress_fields(self, pane, row, keys):
+    def progress_fields(self, pane, row, keys, *, goal_choices=()):
         result = {}
         for i, name in enumerate(keys, 1):
             var = tk.StringVar()
             result[name] = var
-            ttk.Entry(pane, textvariable=var, width=10, justify="right").grid(
-                row=row, column=i, sticky="w", padx=3, pady=4)
-        return result
+            if name == "goal" and goal_choices:
+                control = ttk.Combobox(pane, textvariable=var, values=goal_choices, state="readonly", width=6)
+            else:
+                control = ttk.Entry(pane, textvariable=var, width=7, justify="right")
+            control.grid(row=row, column=i, sticky="w", padx=2, pady=4)
+        difference = tk.StringVar()
+        ttk.Label(pane, textvariable=difference, style="Difference.TLabel", anchor="e", width=5).grid(
+            row=row, column=4, sticky="ew", padx=2, pady=4)
+        return result, difference
 
     def create_table(self, parent, specs, rows):
         frame = ttk.Frame(parent)
@@ -351,12 +368,38 @@ class ResearchApp:
 
     def fill(self, profile):
         self.fill_settings(profile["settings"])
-        for sid, fields in self.ship_fields.items():
-            for key, var in fields.items():
-                var.set(str(profile["ships"][sid][key]))
+        for ship in model.SHIPS:
+            sid = ship["id"]
+            saved = profile["ships"][sid]
+            for key, var in self.ship_fields[sid].items():
+                value = model.ship_goal_selection(ship["rarity"], saved[key]) if key == "goal" else str(saved[key])
+                var.set(value)
         for key, var in self.gear_fields.items():
             var.set(str(profile["gear"][key]))
         self.deadline.set(profile["deadline"])
+
+    def read_ship(self, ship):
+        fields = self.ship_fields[ship["id"]]
+        goal = model.SHIP_GOALS[ship["rarity"]].get(fields["goal"].get())
+        if goal is None:
+            raise ValueError(f"請選擇「{ship['name']}」的目標。")
+        return model.ShipProgress(whole(fields["level"].get(), f"{ship['name']}的開發等級"),
+                                  whole(fields["blueprints"].get(), f"{ship['name']}的持有藍圖"), goal)
+
+    def read_gear(self):
+        return model.GearProgress(**{key: whole(var.get(), "裝備進度") for key, var in self.gear_fields.items()})
+
+    def update_differences(self, *_):
+        for ship in model.SHIPS:
+            field = self.ship_differences[ship["id"]]
+            try:
+                field.set(f"{model.ship_deficit(ship['rarity'], self.read_ship(ship)):,}")
+            except ValueError:
+                field.set("—")
+        try:
+            self.gear_difference.set(f"{model.gear_deficit(self.read_gear()):,}")
+        except ValueError:
+            self.gear_difference.set("—")
 
     def read(self):
         settings_values = {key: (whole if key == "cutoff" else decimal)(self.numbers[key].get(), label)
@@ -364,10 +407,8 @@ class ResearchApp:
         settings_values.update({key: var.get() for key, var in self.switches.items()})
         settings_values["fallback"] = FALLBACK[self.fallback.get()]
         settings = model.Settings(**settings_values)
-        ships = {sid: model.ShipProgress(**{k: whole(var.get(), f"{ship['name']}的進度")
-                                            for k, var in self.ship_fields[sid].items()})
-                 for ship in model.SHIPS for sid in (ship["id"],)}
-        gear = model.GearProgress(**{key: whole(var.get(), "裝備進度") for key, var in self.gear_fields.items()})
+        ships = {ship["id"]: self.read_ship(ship) for ship in model.SHIPS}
+        gear = self.read_gear()
         try:
             deadline = date.fromisoformat(self.deadline.get().strip().replace("/", "-"))
         except ValueError as error:
@@ -397,14 +438,15 @@ class ResearchApp:
         r = self.result
         for table in (self.table, self.forecast_table):
             table.delete(*table.get_children())
-        for i, row in enumerate(r.rows, 1):
+        for row in r.rows:
             opt = row.option
-            stage = "刷新前" if i <= settings.cutoff else "刷新後備選"
+            stage = "刷新前" if row.rank <= settings.cutoff else "刷新後備選"
             self.table.insert("", "end",
-                values=(i,opt.label,opt.selector,f"{opt.hours:g}",f"{opt.coins:,}",opt.cubes,opt.parts,
-                        f"{row.score:,.1f}",stage), tags=("alt",) if i % 2 == 0 else ())
+                values=(row.rank,opt.label,opt.selector,f"{opt.hours:g}",f"{opt.coins:,}",opt.cubes,opt.parts,
+                        f"{row.score:,.1f}",stage), tags=("alt",) if row.rank % 2 == 0 else ())
+        rank_count = r.rows[-1].rank if r.rows else 0
         self.filter_summary.set(
-            f"{len(r.rows)} 條優先規則，刷新前接受前 {min(settings.cutoff,len(r.rows))} 名"
+            f"{rank_count} 個名次・{len(r.rows)} 條規則・刷新前接受前 {min(settings.cutoff, rank_count)} 名"
             if r.filter_string else "目前設定沒有需要匯出的過濾器。")
         self.filter_text.configure(state="normal")
         self.filter_text.delete("1.0","end")

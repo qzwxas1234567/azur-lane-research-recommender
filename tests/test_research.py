@@ -38,6 +38,13 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(r.deficits(self.ships, r.GearProgress(1, 53, 4))["gear"], 97)
         self.assertEqual(r.deficits(self.ships, r.GearProgress(7, 0, 4))["gear"], 0)
 
+    def test_ship_goal_presets_match_planned_blueprints(self):
+        self.assertEqual(r.SHIP_GOALS["dr"], {r.LEVEL_30: 513, r.FATE: 548})
+        self.assertEqual(r.SHIP_GOALS["pr"], {r.LEVEL_30: 343, r.FATE: 378})
+        self.assertEqual(r.ship_goal_selection("pr", 343), r.LEVEL_30)
+        self.assertEqual(r.ship_goal_selection("dr", 548), r.FATE)
+        self.assertEqual(r.ship_deficit("dr", r.ShipProgress(27, 9, r.SHIP_GOALS["dr"][r.FATE])), 146)
+
     def test_legal_selectors_match_intended_candidates(self):
         # The subset of ALAS selector.py's grammar this application emits.
         pattern = re.compile(
@@ -83,6 +90,32 @@ class ResearchTests(unittest.TestCase):
         self.assertGreater(one.filter_string.index(a), one.filter_string.index(b))
         self.assertLess(two.filter_string.index(a), two.filter_string.index(b))
 
+    def test_targeted_projects_share_a_rank_and_reset_never_splits_them(self):
+        deadline = date(2027, 7, 7)
+        result = r.simulate(r.Settings(), self.ships, self.gear, deadline)
+        self.assertEqual({row.rank for row in result.rows}, set(range(1, result.rows[-1].rank + 1)))
+        for hours in (0.5, 2.5, 5, 8):
+            for ships in (r.DR_IDS, r.PR_IDS):
+                selectors = {f"S9-{sid}-{hours:g}" for sid in ships}
+                ranks = {row.rank for row in result.rows if row.option.selector in selectors}
+                self.assertEqual(len(ranks), 1, selectors)
+                cutoff = ranks.pop()
+                report = r.simulate(r.Settings(cutoff=cutoff), self.ships, self.gear, deadline)
+                before, _, after = report.filter_string.partition(" > reset")
+                self.assertTrue(selectors.issubset(before.split(" > ")), selectors)
+                self.assertTrue(selectors.isdisjoint(after.split(" > ")), selectors)
+                self.assertEqual(set(before.split(" > ")),
+                                 {row.option.selector for row in report.rows if row.rank <= cutoff})
+
+    def test_equal_blueprint_gaps_are_weighted_equally_across_presets(self):
+        self.ships["maximmelmann"] = r.ShipProgress(0, 13, 513)
+        self.ships["valparaiso"] = r.ShipProgress(0, 48, 548)
+        result = r.simulate(r.Settings(), self.ships, self.gear, date(2027, 7, 7))
+        rows = {row.option.selector: row for row in result.rows}
+        a, b = rows["S9-maximmelmann-0.5"], rows["S9-valparaiso-0.5"]
+        self.assertEqual(a.rank, b.rank)
+        self.assertAlmostEqual(a.score, b.score)
+
     def test_blank_filter_for_no_eligible_option(self):
         result = r.simulate(r.Settings(max_hours=0.25), self.ships, self.gear, date(2027,7,7))
         self.assertEqual(result.rows, ())
@@ -100,6 +133,7 @@ class ResearchTests(unittest.TestCase):
                 lines = list(csv.reader(stream))
         self.assertEqual(len(lines), len(result.rows)+1)
         self.assertEqual(lines[1][2], result.rows[0].option.selector)
+        self.assertEqual([int(line[0]) for line in lines[1:]], [row.rank for row in result.rows])
 
 
 if __name__ == "__main__":
