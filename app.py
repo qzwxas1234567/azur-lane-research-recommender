@@ -446,7 +446,7 @@ class ResearchApp:
                         f"{row.score:,.1f}",stage), tags=("alt",) if row.rank % 2 == 0 else ())
         rank_count = r.rows[-1].rank if r.rows else 0
         self.filter_summary.set(
-            f"{rank_count} 個名次・{len(r.rows)} 條規則・刷新前接受前 {min(settings.cutoff, rank_count)} 名"
+            f"{rank_count} 個名次・{len(r.rows)} 條推薦規則・刷新前接受前 {min(settings.cutoff, rank_count)} 名"
             if r.filter_string else "目前設定沒有需要匯出的過濾器。")
         self.filter_text.configure(state="normal")
         self.filter_text.delete("1.0","end")

@@ -116,6 +116,32 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(a.rank, b.rank)
         self.assertAlmostEqual(a.score, b.score)
 
+    def test_completed_ships_only_keep_half_hour_projects(self):
+        self.ships["maximmelmann"] = r.ShipProgress(30, 35, 548)
+        self.ships["orage"] = r.ShipProgress(30, 60, 378)
+        self.ships["valparaiso"] = r.ShipProgress(30, 34, 548)
+        for use_deficits in (True, False):
+            settings = r.Settings(use_deficits=use_deficits)
+            result = r.simulate(settings, self.ships, self.gear, date(2027, 7, 7))
+            selectors = set(result.filter_string.split(" > "))
+            for sid in ("maximmelmann", "orage"):
+                self.assertEqual({row.option.hours for row in result.rows if row.option.recipient == sid}, {0.5})
+                self.assertEqual({rule for rule in selectors if rule.startswith(f"S9-{sid}-")},
+                                 {f"S9-{sid}-0.5"})
+            self.assertTrue({f"S9-valparaiso-{hours:g}" for hours in (0.5, 2.5, 5, 8)} <= selectors)
+            self.assertIn("S9-Q0.5", selectors)
+            self.assertEqual({row.rank for row in result.rows}, set(range(1, result.rows[-1].rank + 1)))
+
+    def test_fallback_cannot_restore_completed_ship_projects(self):
+        self.ships["maximmelmann"] = r.ShipProgress(30, 35, 548)
+        for fallback, first, last in (("shortest", "0.5", "12"), ("cheapest", "Q1", "H4")):
+            with self.subTest(fallback=fallback):
+                report = r.simulate(r.Settings(fallback=fallback), self.ships, self.gear, date(2027, 7, 7))
+                tail = report.filter_string.split(" > ")[len(report.rows) + 1:]
+                self.assertEqual(tail[:8], [f"S{series}-{first}" for series in range(1, 9)])
+                self.assertEqual(tail[-8:], [f"S{series}-{last}" for series in range(1, 9)])
+                self.assertTrue(all(re.fullmatch(r"S[1-8]-[A-Z]?\d+(?:\.\d)?", item) for item in tail))
+
     def test_blank_filter_for_no_eligible_option(self):
         result = r.simulate(r.Settings(max_hours=0.25), self.ships, self.gear, date(2027,7,7))
         self.assertEqual(result.rows, ())

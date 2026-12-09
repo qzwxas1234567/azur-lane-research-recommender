@@ -28,6 +28,11 @@ GEAR = DEVELOPMENT["rainbow_gear"]
 LEVEL_30, FATE = "30等", "天運"
 CATEGORIES = dict(B="資料收集", C="基礎研究", D="定向研發", E="試驗品募集",
                   G="資金募集", H="魔方解析", Q="艦裝解析", T="研究委託")
+# ALAS's built-in fallback order, used when the rules must be limited by series.
+FALLBACK_RULES = {
+    "shortest": "0.5 1 1.5 2 2.5 3 4 5 6 8 10 12".split(),
+    "cheapest": "Q1 Q2 T3 T4 Q4 C6 T6 C8 C12 G1.5 D2.5 G2.5 D5 Q0.5 G4 D8 H1 H2 H0.5 D0.5 H4".split(),
+}
 
 
 def _ship_goals(rarity, fate):
@@ -71,7 +76,7 @@ class Settings:
             raise ValueError("低頻上線傾向請填 0 到 100。")
         if type(self.cutoff) is not int or self.cutoff < 1:
             raise ValueError("刷新排名門檻請填正整數。")
-        if self.fallback not in ("", "shortest", "cheapest"):
+        if self.fallback not in ("", *FALLBACK_RULES):
             raise ValueError("保底只支援無、shortest、cheapest。")
 
 
@@ -236,7 +241,7 @@ def allow_project(settings, kind, hours, coins, cubes, parts):
             and (settings.allow_parts or parts == 0) and (settings.allow_scrap or kind != "E"))
 
 
-def build_options(settings):
+def build_options(settings, *, completed_ships=()):
     groups = {}
     for project in PROJECT_DATA["projects"]:
         group, selector, ship, ship_name = project_rule(project)
@@ -256,9 +261,11 @@ def build_options(settings):
         label = f"{ship_name or CATEGORIES[kind]}｜{hours:g}h"
         if kind == "E":
             label += f"｜{item['name']}"
+        offered = (allow_project(settings, kind, hours, coins, cubes, parts)
+                   and (ship not in completed_ships or hours == 0.5))
         options.append(Option(group, label, selector, tuple(p["name"] for p, _, _ in projects), hours,
-                              coins, cubes, parts, weight, kind == "D", rewards(group, hours, ship),
-                              allow_project(settings, kind, hours, coins, cubes, parts), recipient=ship))
+                              coins, cubes, parts, weight, kind == "D", rewards(group, hours, ship), offered,
+                              recipient=ship))
     return options
 
 
@@ -363,24 +370,30 @@ def priority(options, settings, factors, *, remaining=None, historical=False):
     return rows, rates, resources, per_day, new_ratio, adjusted, refresh, failure, converged
 
 
-def export_filter(rows, cutoff, fallback):
+def export_filter(rows, cutoff, fallback, *, earlier_series_only=False):
     if not rows:
         return ""
     before = dict.fromkeys(row.option.selector for row in rows if row.rank <= cutoff)
     after = dict.fromkeys(row.option.selector for row in rows if row.rank > cutoff)
     selectors = [*before, "reset", *(selector for selector in after if selector not in before)]
     if fallback:
-        selectors.append(fallback)
+        if earlier_series_only:
+            selectors.extend(f"S{series}-{rule}" for rule in FALLBACK_RULES[fallback]
+                             for series in range(1, PROJECT_DATA["series"]))
+        else:
+            selectors.append(fallback)
     return " > ".join(selectors)
 
 
 def simulate(settings, ships, equipment, deadline, today=None):
     start = today or date.today()
     remaining = deficits(ships, equipment)
+    completed_ships = {sid for sid in SHIP_IDS if remaining[sid] == 0}
     factors = tuple(remaining[s] / BLUEPRINT_BASELINES[s] if settings.use_deficits else 1.0
                     for s in TARGETS[:-1]) + (1.0,)
     rows, rates, resources, attempts, reference, adjusted, refresh, failure, settled = priority(
-        build_options(settings), settings, factors, remaining=remaining if settings.use_deficits else None)
+        build_options(settings, completed_ships=completed_ships), settings, factors,
+        remaining=remaining if settings.use_deficits else None)
     left_days = (deadline - start).days
     estimates = []
     for target, name in [*((s["id"], s["name"]) for s in SHIPS), ("gear", GEAR["name"])]:
@@ -389,7 +402,7 @@ def simulate(settings, ships, equipment, deadline, today=None):
         finish = start if left == 0 else start + timedelta(days=math.ceil(left / rate)) if rate > 1e-9 else None
         needed = left / left_days if left_days > 0 else None
         estimates.append(Estimate(name, left, rate, needed, finish))
-    text = export_filter(rows, settings.cutoff, settings.fallback)
+    text = export_filter(rows, settings.cutoff, settings.fallback, earlier_series_only=bool(completed_ships))
     if settings.use_deficits and not any(remaining.values()) and settings.mind == 0:
         text = ""
     return Result(rows, text, tuple(estimates), reference, adjusted, refresh, failure, *resources, attempts,
