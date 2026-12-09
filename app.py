@@ -19,7 +19,10 @@ import research as model
 
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else model.ROOT
 APP_ICON = model.ROOT / "assets" / "app.png"
-BACKGROUND_IMAGE = model.ROOT / "assets" / "harbor.png"
+BACKGROUND_IMAGES = {
+    "light": model.ROOT / "assets" / "harbor-day.png",
+    "dark": model.ROOT / "assets" / "harbor-night.png",
+}
 PROFILE_DIR = APP_DIR / ".local"
 PROFILE = PROFILE_DIR / "profile.json"
 APPEARANCE = PROFILE_DIR / "appearance.json"
@@ -148,15 +151,21 @@ class HarborBackground(tk.Canvas):
         self.bind("<Configure>", self.resize)
 
     def resize(self, event):
-        self.fitted = ImageOps.fit(self.artwork, (event.width, event.height), Image.Resampling.LANCZOS,
+        self.fit_artwork((event.width, event.height))
+
+    def fit_artwork(self, size):
+        self.fitted = ImageOps.fit(self.artwork, size, Image.Resampling.LANCZOS,
                                    centering=(0.5, 0.49 if self.header else 0.61))
         self.redraw()
 
-    def set_palette(self, palette):
+    def set_theme(self, palette, artwork):
         self.palette = palette
+        self.artwork = artwork
         self.configure(background=palette["chrome"])
-        if self.fitted is not None:
-            self.redraw()
+        if self.fitted is None:
+            self.rendered = artwork
+        else:
+            self.fit_artwork(self.fitted.size)
 
     def redraw(self):
         color = self.palette["header" if self.header else "chrome"]
@@ -527,8 +536,11 @@ class ResearchApp:
         self.base_theme = "clam" if "clam" in self.style.theme_names() else self.style.theme_use()
         self.theme_images = {}
         self.use_theme_style()
-        with Image.open(BACKGROUND_IMAGE) as original:
-            artwork = original.convert("RGB")
+        self.harbor_artwork = {}
+        for mode, path in BACKGROUND_IMAGES.items():
+            with Image.open(path) as original:
+                self.harbor_artwork[mode] = original.convert("RGB")
+        artwork = self.harbor_artwork[self.active_theme]
         self.header = HarborBackground(root, artwork, self.palette, header=True)
         self.header.pack(fill="x")
         self.heading = self.header.create_text(25, 12, text=APP_NAME, anchor="nw", fill=self.palette["text"],
@@ -634,7 +646,7 @@ class ResearchApp:
             palette = self.palette = THEMES[mode]
             self.use_theme_style()
             for backdrop in (self.header, *self.backdrops.values()):
-                backdrop.set_palette(palette)
+                backdrop.set_theme(palette, self.harbor_artwork[mode])
             self.header.itemconfigure(self.heading, fill=palette["text"])
             self.header.itemconfigure(self.subtitle, fill=palette["muted"])
             self.color_filter()

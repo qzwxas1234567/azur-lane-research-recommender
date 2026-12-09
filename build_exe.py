@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from app import APP_NAME
+from app import APP_NAME, BACKGROUND_IMAGES
 
 
 def main():
@@ -14,6 +14,9 @@ def main():
     root = Path(__file__).resolve().parent
     build_dir = root / ".local" / "pyinstaller"
     build_dir.mkdir(parents=True, exist_ok=True)
+    background_args = []
+    for path in BACKGROUND_IMAGES.values():
+        background_args.extend(("--add-data", f"{path}:assets"))
     command = [
         sys.executable, "-m", "PyInstaller",
         "--name", APP_NAME,
@@ -21,7 +24,7 @@ def main():
         "--exclude-module", "numpy",
         "--icon", str(root / "assets" / "app.ico"),
         "--add-data", f"{root / 'assets' / 'app.png'}:assets",
-        "--add-data", f"{root / 'assets' / 'harbor.png'}:assets",
+        *background_args,
         "--add-data", f"{root / 'data' / 'development.json'}:data",
         "--add-data", f"{root / 'data' / 'legacy.json'}:data",
         "--add-data", f"{root / 'data' / 'projects.json'}:data",
