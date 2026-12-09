@@ -1,0 +1,110 @@
+{
+  "source": "https://wiki.biligame.com/blhx/开发船坞#蓝图需求",
+  "dr": [
+    0,
+    3,
+    6,
+    9,
+    12,
+    20,
+    26,
+    32,
+    38,
+    44,
+    56,
+    65,
+    74,
+    83,
+    92,
+    110,
+    125,
+    140,
+    155,
+    170,
+    200,
+    222,
+    244,
+    266,
+    288,
+    333,
+    363,
+    393,
+    423,
+    453,
+    513
+  ],
+  "pr": [
+    0,
+    2,
+    4,
+    6,
+    8,
+    13,
+    17,
+    21,
+    25,
+    29,
+    37,
+    43,
+    49,
+    55,
+    61,
+    73,
+    83,
+    93,
+    103,
+    113,
+    133,
+    148,
+    163,
+    178,
+    193,
+    223,
+    243,
+    263,
+    283,
+    303,
+    343
+  ],
+  "ships": [
+    {
+      "id": "maximmelmann",
+      "name": "馬克斯·英麥曼",
+      "rarity": "dr",
+      "upstream": "Max Immelmann",
+      "default_goal": 548
+    },
+    {
+      "id": "valparaiso",
+      "name": "瓦爾帕萊索",
+      "rarity": "dr",
+      "upstream": "Valparaiso",
+      "default_goal": 548
+    },
+    {
+      "id": "duncan",
+      "name": "鄧肯",
+      "rarity": "pr",
+      "upstream": "Duncan",
+      "default_goal": 378
+    },
+    {
+      "id": "takahashi",
+      "name": "高梁",
+      "rarity": "pr",
+      "upstream": "Takahashi",
+      "default_goal": 378
+    },
+    {
+      "id": "orage",
+      "name": "暴風雨",
+      "rarity": "pr",
+      "upstream": "Orage",
+      "default_goal": 378
+    }
+  ],
+  "rainbow_gear": {
+    "name": "試作艦載型Ta 152C-1/R14",
+    "per_item": 50
+  }
+}

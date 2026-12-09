@@ -1,0 +1,375 @@
+
+"""Compute research priorities and convert them to an ALAS filter."""
+from dataclasses import asdict, dataclass
+from datetime import date, timedelta
+import csv
+import json
+import math
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / "data"
+
+
+def load_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+
+
+LEGACY = load_json(DATA / "legacy.json")
+PROJECT_DATA = load_json(DATA / "projects.json")
+DEVELOPMENT = load_json(DATA / "development.json")
+SHIPS = tuple(DEVELOPMENT["ships"])
+SHIP_IDS = tuple(ship["id"] for ship in SHIPS)
+TARGET_BY_UPSTREAM = {ship["upstream"]: ship for ship in SHIPS}
+PR_IDS = tuple(ship["id"] for ship in SHIPS if ship["rarity"] == "pr")
+DR_IDS = tuple(ship["id"] for ship in SHIPS if ship["rarity"] == "dr")
+TARGETS = (*SHIP_IDS, "gear", "mind")
+GEAR = DEVELOPMENT["rainbow_gear"]
+CATEGORIES = dict(B="資料收集", C="基礎研究", D="定向研發", E="試驗品募集",
+                  G="資金募集", H="魔方解析", Q="艦裝解析", T="研究委託")
+
+
+@dataclass(frozen=True)
+class Settings:
+    coins: float = 0
+    cubes: float = 0
+    mind: float = 0
+    casual: float = 0
+    dr_to_pr: float = 1e16
+    gear_to_dr: float = 100
+    cutoff: int = 14
+    max_hours: float = 12
+    allow_coins: bool = True
+    allow_cubes: bool = True
+    allow_parts: bool = True
+    allow_scrap: bool = True
+    use_deficits: bool = True
+    fallback: str = ""
+
+    def __post_init__(self):
+        for name in ("coins", "cubes", "mind", "casual", "dr_to_pr", "gear_to_dr", "max_hours"):
+            n = getattr(self, name)
+            if not math.isfinite(n) or n < 0:
+                raise ValueError(f"{name} 必須是非負的有限數值。")
+        if self.casual > 100:
+            raise ValueError("低頻上線傾向請填 0 到 100。")
+        if type(self.cutoff) is not int or self.cutoff < 1:
+            raise ValueError("刷新排名門檻請填正整數。")
+        if self.fallback not in ("", "shortest", "cheapest"):
+            raise ValueError("保底只支援無、shortest、cheapest。")
+
+
+@dataclass(frozen=True)
+class ShipProgress:
+    level: int
+    blueprints: int
+    goal: int
+
+    def __post_init__(self):
+        if not 0 <= self.level <= 30:
+            raise ValueError("開發等級請填 0 到 30。")
+        if min(self.blueprints, self.goal) < 0:
+            raise ValueError("藍圖和目標張數請填非負整數。")
+
+
+@dataclass(frozen=True)
+class GearProgress:
+    owned: int
+    blueprints: int
+    goal: int
+
+    def __post_init__(self):
+        if min(self.owned, self.blueprints, self.goal) < 0:
+            raise ValueError("裝備與圖紙請填非負整數。")
+
+
+@dataclass(frozen=True)
+class Option:
+    key: str
+    label: str
+    selector: str
+    codes: tuple[str, ...]
+    hours: float
+    coins: int
+    cubes: int
+    parts: int
+    weight: float
+    targeted: bool
+    reward: tuple[float, ...]
+    offered: bool
+    penalty: int = 1
+
+
+@dataclass(frozen=True)
+class Ranked:
+    option: Option
+    score: float
+    chosen: float
+
+
+@dataclass(frozen=True)
+class Estimate:
+    name: str
+    remaining: int
+    daily: float
+    needed_daily: float | None
+    finish: date | None
+
+
+@dataclass(frozen=True)
+class Result:
+    rows: tuple[Ranked, ...]
+    filter_string: str
+    estimates: tuple[Estimate, ...]
+    score_reference: float
+    score_after_refresh: float
+    refresh_used: float
+    refresh_failure: float
+    daily_coins: float
+    daily_cubes: float
+    daily_parts: float
+    daily_research: float
+    daily_pr: float
+    daily_dr: float
+    daily_mind: float
+    converged: bool
+
+
+def default_profile():
+    return {
+        "settings": asdict(Settings()),
+        "ships": {s["id"]: asdict(ShipProgress(0, 0, s["default_goal"])) for s in SHIPS},
+        "gear": asdict(GearProgress(0, 0, 4)),
+        "deadline": "2027-07-07",
+    }
+
+
+def deficits(ships, gear):
+    values = {}
+    for ship in SHIPS:
+        sid = ship["id"]
+        p = ships[sid]
+        initial = DEVELOPMENT[ship["rarity"]][p.level] + p.blueprints
+        values[sid] = max(0, p.goal - initial)
+    values["gear"] = max(0, (gear.goal - gear.owned) * GEAR["per_item"] - gear.blueprints)
+    return values
+
+
+def weight_scores(settings):
+    basis = LEGACY["weights"]
+    pr = (basis["pr"] * basis["normalization"]) / (
+        1 + settings.dr_to_pr + settings.gear_to_dr / 5)
+    dr = pr * settings.dr_to_pr
+    return pr, dr, dr * settings.gear_to_dr, basis["mind"] * settings.mind / 100
+
+
+def cost_score(option, settings):
+    basis = LEGACY["weights"]
+    return (option.hours * basis["hours"] * (100 - settings.casual) / 100
+            + option.coins * basis["coins"] * settings.coins / 100
+            + option.cubes * basis["cubes"] * settings.cubes / 100
+            + basis["fixed_click"] * settings.casual)
+
+
+def rewards(group, hours, recipient=None):
+    table = LEGACY["projects"][group]["hourly"]
+    by_ship = {}
+    for rarity, ship_ids in (("pr", PR_IDS), ("dr", DR_IDS)):
+        total = hours * table[rarity]
+        for sid in ship_ids:
+            if recipient is None:
+                by_ship[sid] = total / len(ship_ids)
+            else:
+                by_ship[sid] = total if recipient == sid else 0.0
+    return (*[by_ship[s] for s in SHIP_IDS], hours * table["gear"], hours * table["mind"])
+
+
+def project_rule(project):
+    kind, number, rarity = project["name"].split("-")
+    hours = project["time"] / 3600
+    hour = f"{hours:g}"
+    prefix = f"S{project['series']}"
+    if kind == "D":
+        reward = next(x["name"][12:] for x in project["output"] if x["name"].startswith("Blueprint - "))
+        ship = TARGET_BY_UPSTREAM[reward]
+        return f"{ship['rarity']}{hour}", f"{prefix}-{ship['id']}-{hour}", ship["id"], ship["name"]
+    if kind == "E":
+        return f"e{number}", f"{prefix}-E-{number}", None, None
+    if kind == "B":
+        return f"b-{rarity.lower()}", "", None, None
+    if kind == "T":
+        return f"t{hour}", "", None, None
+    return f"{kind.lower()}{hour}", f"{prefix}-{kind}{hour}", None, None
+
+
+def known_cost(project):
+    ledger = {r["name"]: r["amount"] for r in project["input"]}
+    return ledger.get("Coins", 0), ledger.get("Wisdom Cube", 0), sum(
+        amount for item, amount in ledger.items() if item.endswith(" Part"))
+
+
+def allow_project(settings, kind, hours, coins, cubes, parts):
+    return (kind not in ("B", "T") and (not settings.max_hours or hours <= settings.max_hours)
+            and (settings.allow_coins or coins == 0) and (settings.allow_cubes or cubes == 0)
+            and (settings.allow_parts or parts == 0) and (settings.allow_scrap or kind != "E"))
+
+
+def build_options(settings):
+    groups = {}
+    for project in PROJECT_DATA["projects"]:
+        group, selector, ship, ship_name = project_rule(project)
+        groups.setdefault((group, selector), []).append((project, ship, ship_name))
+
+    options = []
+    for (group, selector), projects in groups.items():
+        item, ship, ship_name = projects[0]
+        kind = item["name"][0]
+        hours = item["time"] / 3600
+        coins, cubes, parts = known_cost(item)
+        legacy = LEGACY["projects"][group]
+        assert all(known_cost(p) == (coins, cubes, parts) and p["time"] == item["time"] for p, _, _ in projects)
+        weight = legacy["spawn"]
+        if ship:
+            weight /= len(DR_IDS if group.startswith("dr") else PR_IDS)
+        label = f"{ship_name or CATEGORIES[kind]}｜{hours:g}h"
+        if kind == "E":
+            label += f"｜{item['name']}"
+        options.append(Option(group, label, selector, tuple(p["name"] for p, _, _ in projects), hours,
+                              coins, cubes, parts, weight, kind == "D", rewards(group, hours, ship),
+                              allow_project(settings, kind, hours, coins, cubes, parts)))
+    return options
+
+
+def legacy_options():
+    """Historical 29-row pool. Used to compare the published Excel formulas."""
+    return [
+        Option(k, row["category"], k, (), row["hours"], row["coins"], row["cubes"], 0, row["spawn"],
+               k.startswith(("pr", "dr")), rewards(k, row["hours"]), True,
+               LEGACY["refresh"]["legacy_b_t_penalty"] if k[0] in ("b", "t") else 1)
+        for k, row in LEGACY["projects"].items()
+    ]
+
+
+def first_offer_probabilities(ordered, *, padded):
+    # Excel starts the remaining weight at one. The workbook's historical table
+    # has a small residual. Only the legacy reproduction uses that same padding.
+    cfg = LEGACY["refresh"]
+    remaining = 1.0 if padded else math.fsum(x.weight for x in ordered)
+    no_higher = 1.0
+    result = []
+    for option in ordered:
+        focus_rate = min(1.0, option.weight / remaining) if remaining > 1e-12 else 0.0
+        other_rate = focus_rate / cfg["other_series_divisor"]
+        if option.targeted:
+            other_rate *= cfg["targeted_multiplier"]
+        neither = (1 - focus_rate)**cfg["focus_slots"] * (1 - min(1.0, other_rate))**cfg["other_slots"]
+        result.append(no_higher * (1 - neither))
+        no_higher *= neither
+        remaining -= option.weight
+    return result
+
+
+def mean_side(probability, figures):
+    return math.fsum(figure * p for figure, p in zip(figures, probability))
+
+
+def selection_mix(options, raw, cutoff):
+    allowed = [k for k, o in enumerate(options) if o.offered]
+    before = set(allowed[:cutoff])
+    after = set(allowed[cutoff:])
+    accept = min(1.0, math.fsum(raw[i] for i in before))
+    other = math.fsum(raw[i] for i in after)
+    hours = mean_side(raw, [o.hours for o in options])
+    attempts = LEGACY["refresh"]["focus_hours"] / hours if hours > 0 else 1.0
+    refresh_used = 1 - accept**attempts if after else 0.0
+    fail = min(1.0, max(0.0, 1 - accept - refresh_used * accept / attempts)) if after else 0.0
+    mix = []
+    for i, p in enumerate(raw):
+        if i in before and accept > 0:
+            mix.append(p / accept * (1 - fail))
+        elif i in after and other > 0:
+            mix.append(p / other * fail)
+        else:
+            mix.append(0.0)
+    return mix, refresh_used, fail
+
+
+def priority(options, settings, factors, *, historical=False):
+    pr, dr, gear, mind = weight_scores(settings)
+    values = tuple(dr if sid in DR_IDS else pr for sid in SHIP_IDS) + (gear, mind)
+    gain = {id(o): sum(m * v * f for m, v, f in zip(o.reward, values, factors)) for o in options}
+    cost = {id(o): cost_score(o, settings) for o in options}
+    ratio = 0.0
+    seen = set()
+    converged = False
+    for _ in range(60):
+        score = {id(o): gain[id(o)] - ratio * cost[id(o)] * o.penalty / 100 for o in options}
+        ordered = sorted(options, key=lambda o: (not o.offered, -score[id(o)]))
+        raw = first_offer_probabilities(ordered, padded=historical)
+        gains = [gain[id(o)] for o in ordered]
+        costs = [cost[id(o)] for o in ordered]
+        denom = mean_side(raw, costs)
+        new_ratio = mean_side(raw, gains) / denom * 100 if denom > 0 else 0.0
+        cycle = tuple(id(o) for o in ordered)
+        if abs(new_ratio - ratio) <= max(1e-8, abs(ratio) * 1e-9):
+            converged = True
+            break
+        if cycle in seen:
+            break
+        seen.add(cycle)
+        ratio = new_ratio
+    mix, refresh, failure = selection_mix(ordered, raw, settings.cutoff)
+    hours = mean_side(mix, [o.hours for o in ordered])
+    per_day = LEGACY["refresh"]["focus_hours"] / hours if hours > 0 else 0.0
+    rates = tuple(mean_side(mix, [o.reward[j] for o in ordered]) * per_day for j in range(len(TARGETS)))
+    resources = tuple(mean_side(mix, [getattr(o, k) for o in ordered]) * per_day
+                      for k in ("coins", "cubes", "parts"))
+    denom = mean_side(mix, costs)
+    adjusted = mean_side(mix, gains) / denom * 100 if denom > 0 else 0
+    rows = tuple(Ranked(o, score[id(o)], p) for o, p in zip(ordered, mix) if o.offered)
+    return rows, rates, resources, per_day, new_ratio, adjusted, refresh, failure, converged
+
+
+def export_filter(rows, cutoff, fallback):
+    selectors = list(dict.fromkeys(row.option.selector for row in rows))
+    if not selectors:
+        return ""
+    selectors.insert(min(len(selectors), cutoff), "reset")
+    if fallback:
+        selectors.append(fallback)
+    return " > ".join(selectors)
+
+
+def simulate(settings, ships, equipment, deadline, today=None):
+    start = today or date.today()
+    remaining = deficits(ships, equipment)
+    goals = {sid: s.goal for sid, s in ships.items()}
+    goals["gear"] = equipment.goal * GEAR["per_item"]
+    factors = tuple((remaining[s] / goals[s] if goals[s] else 0.0) if settings.use_deficits else 1.0
+                    for s in TARGETS[:-1]) + (1.0,)
+    rows, rates, resources, attempts, reference, adjusted, refresh, failure, settled = priority(
+        build_options(settings), settings, factors)
+    left_days = (deadline - start).days
+    estimates = []
+    for target, name in [*((s["id"], s["name"]) for s in SHIPS), ("gear", GEAR["name"])]:
+        left = remaining[target]
+        rate = rates[TARGETS.index(target)]
+        finish = start if left == 0 else start + timedelta(days=math.ceil(left / rate)) if rate > 1e-9 else None
+        needed = left / left_days if left_days > 0 else None
+        estimates.append(Estimate(name, left, rate, needed, finish))
+    text = export_filter(rows, settings.cutoff, settings.fallback)
+    if settings.use_deficits and not any(remaining.values()) and settings.mind == 0:
+        text = ""
+    return Result(rows, text, tuple(estimates), reference, adjusted, refresh, failure, *resources, attempts,
+                  sum(rates[TARGETS.index(x)] for x in PR_IDS),
+                  sum(rates[TARGETS.index(x)] for x in DR_IDS), rates[-1], settled)
+
+
+def export_csv(result, path):
+    with Path(path).open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["順位", "科研項目", "ALAS 條件", "代碼", "時數", "物資", "魔方", "部件", "分數", "估計選取比"])
+        for rank, row in enumerate(result.rows, 1):
+            o = row.option
+            writer.writerow([rank, o.label, o.selector, ", ".join(o.codes), o.hours, o.coins, o.cubes,
+                             o.parts, round(row.score, 4), round(row.chosen, 5)])

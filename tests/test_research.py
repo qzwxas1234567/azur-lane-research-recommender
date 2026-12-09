@@ -1,0 +1,106 @@
+
+import csv
+from datetime import date
+from pathlib import Path
+import re
+import tempfile
+import unittest
+
+import research as r
+
+
+class ResearchTests(unittest.TestCase):
+    def setUp(self):
+        self.ships = {k: r.ShipProgress(0, 0, 500) for k in r.SHIP_IDS}
+        self.gear = r.GearProgress(0, 0, 5)
+
+    def test_defaults(self):
+        s = r.Settings()
+        self.assertEqual((s.coins, s.cubes, s.mind, s.casual, s.cutoff), (0, 0, 0, 0, 14))
+        self.assertEqual((s.dr_to_pr, s.gear_to_dr), (1e16, 100))
+
+    def test_legacy_regression(self):
+        # Rounded values are from the original workbook using E9=1e17,
+        # E10=100, E7=200, and an E11 threshold of 16.
+        settings = r.Settings(mind=200, dr_to_pr=1e17, gear_to_dr=100, cutoff=16)
+        report = r.priority(r.legacy_options(), settings, (1.0,) * len(r.TARGETS), historical=True)
+        _, rates, _, _, reference, adjusted, refresh, fail, settled = report
+        self.assertTrue(settled)
+        self.assertAlmostEqual(reference, 1781.5635206110283, places=6)
+        self.assertAlmostEqual(adjusted, 1798.2454336403493, places=4)
+        self.assertAlmostEqual(refresh, .06727358197254318)
+        self.assertAlmostEqual(fail, .00018851765902903571)
+        self.assertAlmostEqual(rates[r.TARGETS.index("gear")], .8527869299659259)
+
+    def test_progress_accounts_for_level_and_crafted_gear(self):
+        self.ships["valparaiso"] = r.ShipProgress(27, 9, 513)
+        self.assertEqual(r.deficits(self.ships, r.GearProgress(1, 53, 4))["valparaiso"], 111)
+        self.assertEqual(r.deficits(self.ships, r.GearProgress(1, 53, 4))["gear"], 97)
+        self.assertEqual(r.deficits(self.ships, r.GearProgress(7, 0, 4))["gear"], 0)
+
+    def test_legal_selectors_match_intended_candidates(self):
+        # The subset of ALAS selector.py's grammar this application emits.
+        pattern = re.compile(
+            r"(s[1-9])?-?(" + "|".join(r.SHIP_IDS) +
+            r")?(dr|pry)?([bcdeghqt])?-?(\d{3})?(\d\.\d|\d\d?)?", re.I)
+        options = [o for o in r.build_options(r.Settings()) if o.offered]
+        self.assertEqual(len(options), 36)
+        for o in options:
+            with self.subTest(o.selector):
+                m = pattern.fullmatch(o.selector)
+                self.assertIsNotNone(m)
+                series, ship, rarity, kind, number, duration = m.groups()
+                actual = set()
+                for p in r.PROJECT_DATA["projects"]:
+                    p_kind, p_number, _ = p["name"].split("-")
+                    p_ship = r.project_rule(p)[2]
+                    if (series == f"S{p['series']}" and (not ship or ship == p_ship)
+                        and (not kind or kind == p_kind) and (not number or number == p_number)
+                        and (not duration or float(duration)*3600 == p["time"])):
+                        actual.add(p["name"])
+                self.assertEqual(actual, set(o.codes))
+
+    def test_available_resources_and_reset_position(self):
+        s = r.Settings(cutoff=3, allow_coins=False, allow_cubes=False, allow_parts=False,
+                       allow_scrap=False, fallback="cheapest")
+        result = r.simulate(s, self.ships, self.gear, date(2027,7,7), today=date(2026,12,9))
+        parts = result.filter_string.split(" > ")
+        self.assertEqual(parts[3], "reset")
+        self.assertEqual(parts[-1], "cheapest")
+        self.assertTrue(all((row.option.coins, row.option.cubes, row.option.parts) == (0,0,0)
+                            for row in result.rows))
+        self.assertFalse(any("-E-" in item for item in parts))
+
+    def test_user_deficits_change_rank(self):
+        deadline, now = date(2027,7,7), date(2026,12,9)
+        s = r.Settings()
+        self.ships["maximmelmann"] = r.ShipProgress(0, 471, 500)
+        one = r.simulate(s, self.ships, self.gear, deadline, now)
+        self.ships["maximmelmann"] = r.ShipProgress(0, 0, 500)
+        self.ships["valparaiso"] = r.ShipProgress(0, 471, 500)
+        two = r.simulate(s, self.ships, self.gear, deadline, now)
+        a, b = "S9-maximmelmann-0.5", "S9-valparaiso-0.5"
+        self.assertGreater(one.filter_string.index(a), one.filter_string.index(b))
+        self.assertLess(two.filter_string.index(a), two.filter_string.index(b))
+
+    def test_blank_filter_for_no_eligible_option(self):
+        result = r.simulate(r.Settings(max_hours=0.25), self.ships, self.gear, date(2027,7,7))
+        self.assertEqual(result.rows, ())
+        self.assertEqual(result.filter_string, "")
+        self.assertEqual(result.daily_research, 0)
+        self.assertTrue(all(e.finish is None for e in result.estimates))
+
+    def test_past_deadline_and_csv(self):
+        result = r.simulate(r.Settings(), self.ships, self.gear, date(2026,7,7), date(2026,12,9))
+        self.assertTrue(all(e.needed_daily is None for e in result.estimates))
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp)/"test.csv"
+            r.export_csv(result, file)
+            with file.open(encoding="utf-8-sig", newline="") as stream:
+                lines = list(csv.reader(stream))
+        self.assertEqual(len(lines), len(result.rows)+1)
+        self.assertEqual(lines[1][2], result.rows[0].option.selector)
+
+
+if __name__ == "__main__":
+    unittest.main()

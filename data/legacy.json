@@ -1,0 +1,430 @@
+{
+  "series": 5,
+  "source": "原科研推薦表：資料表 A3:I31、AC3:AD31；傾向-優先級表 B107:H107；刷新情況表",
+  "weights": {
+    "coins": 0.5,
+    "cubes": 1000,
+    "hours": 1500,
+    "pr": 1200,
+    "mind": 60,
+    "normalization": 5.9,
+    "fixed_click": 72
+  },
+  "refresh": {
+    "focus_slots": 3,
+    "other_slots": 2,
+    "other_series_divisor": 3,
+    "targeted_multiplier": 4,
+    "refresh_per_day": 1,
+    "focus_hours": 24,
+    "legacy_b_t_penalty": 10
+  },
+  "projects": {
+    "h1": {
+      "category": "魔方解析",
+      "hours": 1,
+      "spawn": 0.116201788833198,
+      "coins": 0,
+      "cubes": 3,
+      "hourly": {
+        "pr": 2.77,
+        "dr": 0.66,
+        "gear": 0,
+        "mind": 40
+      },
+      "source_row": 3
+    },
+    "h2": {
+      "category": "魔方解析",
+      "hours": 2,
+      "spawn": 0.0726765528249297,
+      "coins": 0,
+      "cubes": 6,
+      "hourly": {
+        "pr": 2.03,
+        "dr": 0.48,
+        "gear": 0,
+        "mind": 30.16
+      },
+      "source_row": 4
+    },
+    "h4": {
+      "category": "魔方解析",
+      "hours": 4,
+      "spawn": 0.0112721787344704,
+      "coins": 0,
+      "cubes": 10,
+      "hourly": {
+        "pr": 1.39,
+        "dr": 0.33,
+        "gear": 0,
+        "mind": 20.77
+      },
+      "source_row": 5
+    },
+    "h0.5": {
+      "category": "心智補全",
+      "hours": 0.5,
+      "spawn": 0.000857391671078282,
+      "coins": 8000,
+      "cubes": 3,
+      "hourly": {
+        "pr": 9.88,
+        "dr": 2.34,
+        "gear": 0,
+        "mind": 194.49
+      },
+      "source_row": 6
+    },
+    "q1": {
+      "category": "艦裝解析",
+      "hours": 1,
+      "spawn": 0.0924217786618207,
+      "coins": 0,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0,
+        "dr": 0,
+        "gear": 0.042,
+        "mind": 0
+      },
+      "source_row": 7
+    },
+    "q2": {
+      "category": "艦裝解析",
+      "hours": 2,
+      "spawn": 0.0448869757211571,
+      "coins": 0,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0,
+        "dr": 0,
+        "gear": 0.042,
+        "mind": 0
+      },
+      "source_row": 8
+    },
+    "q4": {
+      "category": "艦裝解析",
+      "hours": 4,
+      "spawn": 0.0229982707065704,
+      "coins": 0,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0,
+        "dr": 0,
+        "gear": 0.042,
+        "mind": 0
+      },
+      "source_row": 9
+    },
+    "q0.5": {
+      "category": "艦裝解析",
+      "hours": 0.5,
+      "spawn": 0.00900261254632197,
+      "coins": 5000,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0,
+        "dr": 0,
+        "gear": 0.693,
+        "mind": 0
+      },
+      "source_row": 10
+    },
+    "pr2.5": {
+      "category": "金船定向",
+      "hours": 2.5,
+      "spawn": 0.0716029483294842,
+      "coins": 3000,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0.91,
+        "dr": 0,
+        "gear": 0.016,
+        "mind": 0
+      },
+      "source_row": 11
+    },
+    "pr5": {
+      "category": "金船定向",
+      "hours": 5,
+      "spawn": 0.04571609258842134,
+      "coins": 5000,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0.75,
+        "dr": 0,
+        "gear": 0.011,
+        "mind": 0
+      },
+      "source_row": 12
+    },
+    "pr8": {
+      "category": "金船定向",
+      "hours": 8,
+      "spawn": 0.0073708917397998,
+      "coins": 8000,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0.75,
+        "dr": 0,
+        "gear": 0.011,
+        "mind": 0
+      },
+      "source_row": 13
+    },
+    "pr0.5": {
+      "category": "金船定向",
+      "hours": 0.5,
+      "spawn": 0.0010766471080606499,
+      "coins": 5000,
+      "cubes": 5,
+      "hourly": {
+        "pr": 18,
+        "dr": 0,
+        "gear": 0.25,
+        "mind": 0
+      },
+      "source_row": 14
+    },
+    "dr2.5": {
+      "category": "彩船定向",
+      "hours": 2.5,
+      "spawn": 0.0477352988863228,
+      "coins": 3000,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0,
+        "dr": 0.61,
+        "gear": 0.016,
+        "mind": 0
+      },
+      "source_row": 15
+    },
+    "dr5": {
+      "category": "彩船定向",
+      "hours": 5,
+      "spawn": 0.03047739505894756,
+      "coins": 5000,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0,
+        "dr": 0.51,
+        "gear": 0.011,
+        "mind": 0
+      },
+      "source_row": 16
+    },
+    "dr8": {
+      "category": "彩船定向",
+      "hours": 8,
+      "spawn": 0.004913927826533201,
+      "coins": 8000,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0,
+        "dr": 0.51,
+        "gear": 0.011,
+        "mind": 0
+      },
+      "source_row": 17
+    },
+    "dr0.5": {
+      "category": "彩船定向",
+      "hours": 0.5,
+      "spawn": 0.0007177647387071,
+      "coins": 5000,
+      "cubes": 5,
+      "hourly": {
+        "pr": 0,
+        "dr": 11.77,
+        "gear": 0.25,
+        "mind": 0
+      },
+      "source_row": 18
+    },
+    "g1.5": {
+      "category": "資金募集",
+      "hours": 1.5,
+      "spawn": 0.0998104774743483,
+      "coins": 1500,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0.55,
+        "dr": 0.13,
+        "gear": 0.018,
+        "mind": 0
+      },
+      "source_row": 19
+    },
+    "g2.5": {
+      "category": "資金募集",
+      "hours": 2.5,
+      "spawn": 0.0650861147956779,
+      "coins": 3000,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0.46,
+        "dr": 0.11,
+        "gear": 0.014,
+        "mind": 0
+      },
+      "source_row": 20
+    },
+    "g4": {
+      "category": "資金募集",
+      "hours": 4,
+      "spawn": 0.050838282614524,
+      "coins": 6000,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0.52,
+        "dr": 0.12,
+        "gear": 0.03,
+        "mind": 0
+      },
+      "source_row": 21
+    },
+    "e031": {
+      "category": "試驗品募集藍",
+      "hours": 2,
+      "spawn": 0.0182573991135493,
+      "coins": 0,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0,
+        "dr": 0,
+        "gear": 0.019,
+        "mind": 0
+      },
+      "source_row": 22
+    },
+    "e315": {
+      "category": "試驗品募集紫",
+      "hours": 2,
+      "spawn": 0.0134913101184377,
+      "coins": 0,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0,
+        "dr": 0,
+        "gear": 0.025,
+        "mind": 0
+      },
+      "source_row": 23
+    },
+    "b-mi": {
+      "category": "資料收集紫",
+      "hours": 4,
+      "spawn": 0.0171226160194751,
+      "coins": 0,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0.2,
+        "dr": 0.05,
+        "gear": 0.015,
+        "mind": 0
+      },
+      "source_row": 24
+    },
+    "b-rf": {
+      "category": "資料收集金",
+      "hours": 4,
+      "spawn": 0.00716174219371271,
+      "coins": 0,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0.2,
+        "dr": 0.05,
+        "gear": 0.018,
+        "mind": 0
+      },
+      "source_row": 25
+    },
+    "c6": {
+      "category": "基礎研究",
+      "hours": 6,
+      "spawn": 0.0479130639720217,
+      "coins": 0,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0,
+        "dr": 0,
+        "gear": 0.011,
+        "mind": 0
+      },
+      "source_row": 26
+    },
+    "c8": {
+      "category": "基礎研究",
+      "hours": 8,
+      "spawn": 0.0342200146368597,
+      "coins": 0,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0.06,
+        "dr": 0.014,
+        "gear": 0.011,
+        "mind": 0
+      },
+      "source_row": 27
+    },
+    "c12": {
+      "category": "基礎研究",
+      "hours": 12,
+      "spawn": 0.00857391671078283,
+      "coins": 0,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0.06,
+        "dr": 0.014,
+        "gear": 0.011,
+        "mind": 0
+      },
+      "source_row": 28
+    },
+    "t3": {
+      "category": "研究委託",
+      "hours": 3,
+      "spawn": 0.0174504422466521,
+      "coins": 0,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0,
+        "dr": 0,
+        "gear": 0.012,
+        "mind": 0
+      },
+      "source_row": 29
+    },
+    "t4": {
+      "category": "研究委託",
+      "hours": 4,
+      "spawn": 0.0139200059539768,
+      "coins": 0,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0,
+        "dr": 0,
+        "gear": 0.012,
+        "mind": 0
+      },
+      "source_row": 30
+    },
+    "t6": {
+      "category": "研究委託",
+      "hours": 6,
+      "spawn": 0.00887652553586928,
+      "coins": 0,
+      "cubes": 0,
+      "hourly": {
+        "pr": 0,
+        "dr": 0,
+        "gear": 0.012,
+        "mind": 0
+      },
+      "source_row": 31
+    }
+  }
+}
