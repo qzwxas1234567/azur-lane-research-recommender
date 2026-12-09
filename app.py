@@ -34,6 +34,13 @@ CYAN = "#70E2F2"
 AMBER = "#F9C77C"
 POSITIVE = "#80E5B6"
 NEGATIVE = "#FFA68D"
+SEASON_FIELD = "#162B49"
+SEASON_EDGE = "#3B76A8"
+SEASON_POPUP_EDGE = "#386FA4"
+SEASON_SELECTED = "#1E4E79"
+SEASON_HOVER = "#25639A"
+SEASON_MARK = "#38BDF8"
+SEASON_NAMES = "#94B4D4"
 UI_FONT = "Microsoft JhengHei UI"
 FORECAST_CARDS = ("整體達標日", "每日科研", "每日物資", "每日魔方", "每日部件")
 
@@ -223,8 +230,13 @@ class HelpTip(ttk.Button):
 
 
 class Dropdown(ttk.Button):
+    trigger_style = "Dropdown.TButton"
+    scrollbar_style = "Vertical.TScrollbar"
+    menu_border = EDGE
+    option_padding = (3, 2)
+
     def __init__(self, parent, variable, values, *, width, menu_width=0, on_select=None):
-        super().__init__(parent, style="Dropdown.TButton", command=self.open, width=width)
+        super().__init__(parent, style=self.trigger_style, command=self.open, width=width)
         self.variable = variable
         self.values = tuple(values)
         self.menu_width = menu_width
@@ -243,30 +255,35 @@ class Dropdown(ttk.Button):
         width = self.winfo_width()
         self.configure(text=self.caption(self.variable.get(), width - 28 if width > 1 else 320))
 
+    def make_option(self, parent, value, width, selected):
+        return ttk.Button(parent, text=self.caption(value, width - 44),
+                          style="SelectedDropdown.TButton" if selected else "DropdownItem.TButton",
+                          command=lambda: self.select(value))
+
     def open(self):
         if self.popup:
             self.close()
             return
         root = self.winfo_toplevel()
-        popup = self.popup = tk.Frame(root, background=EDGE, padx=1, pady=1)
+        popup = self.popup = tk.Frame(root, background=self.menu_border, padx=1, pady=1,
+                                      borderwidth=0, highlightthickness=0)
         width = min(max(self.menu_width, self.winfo_width()), root.winfo_width())
         canvas = tk.Canvas(popup, highlightthickness=0, background=PANEL)
         options = ttk.Frame(canvas)
         window = canvas.create_window(0, 0, window=options, anchor="nw")
         canvas.bind("<Configure>", lambda event: canvas.itemconfigure(window, width=event.width))
         options.bind("<Configure>", lambda event: canvas.configure(scrollregion=canvas.bbox("all")))
-        buttons = []
+        rows = []
+        padx, pady = self.option_padding
         selected_value = self.variable.get()
         for value in self.values:
-            button = ttk.Button(options, text=self.caption(value, width - 44),
-                                style="SelectedDropdown.TButton" if value == selected_value else "DropdownItem.TButton",
-                                command=lambda choice=value: self.select(choice))
-            button.pack(fill="x", padx=3, pady=2)
-            buttons.append(button)
-        full_height = sum(button.winfo_reqheight() + 4 for button in buttons) + 2
+            row = self.make_option(options, value, width, value == selected_value)
+            row.pack(fill="x", padx=padx, pady=pady)
+            rows.append(row)
+        full_height = sum(row.winfo_reqheight() + 2 * pady for row in rows) + 2
         height = min(full_height, 278, root.winfo_height())
         if full_height > height:
-            scrollbar = ttk.Scrollbar(popup, orient="vertical", command=canvas.yview)
+            scrollbar = ttk.Scrollbar(popup, orient="vertical", command=canvas.yview, style=self.scrollbar_style)
             scrollbar.pack(side="right", fill="y")
             canvas.configure(yscrollcommand=scrollbar.set)
         canvas.pack(side="left", fill="both", expand=True)
@@ -277,14 +294,14 @@ class Dropdown(ttk.Button):
                     width=width, height=height)
         popup.lift()
         root.update_idletasks()
-        selected = buttons[self.values.index(selected_value)] if selected_value in self.values else buttons[0]
+        selected = rows[self.values.index(selected_value)] if selected_value in self.values else rows[0]
         selected.focus_set()
         canvas.yview_moveto(selected.winfo_y() / max(1, options.winfo_height()))
 
         def move(step):
             current = root.focus_get()
-            index = buttons.index(current) if current in buttons else buttons.index(selected)
-            candidate = buttons[max(0, min(len(buttons) - 1, index + step))]
+            index = rows.index(current) if current in rows else rows.index(selected)
+            candidate = rows[max(0, min(len(rows) - 1, index + step))]
             candidate.focus_set()
             if candidate.winfo_y() < canvas.canvasy(0):
                 canvas.yview_moveto(candidate.winfo_y() / options.winfo_height())
@@ -295,8 +312,8 @@ class Dropdown(ttk.Button):
 
         def choose_focused(_):
             current = root.focus_get()
-            if current in buttons:
-                current.invoke()
+            if current in rows:
+                self.select(self.values[rows.index(current)])
                 return "break"
 
         def scroll(event):
@@ -337,6 +354,11 @@ class Dropdown(ttk.Button):
 
 
 class SeasonPicker(Dropdown):
+    trigger_style = "Season.Dropdown.TButton"
+    scrollbar_style = "Season.Vertical.TScrollbar"
+    menu_border = SEASON_POPUP_EDGE
+    option_padding = (0, 0)
+
     def __init__(self, parent, season, on_select):
         variable = tk.IntVar(parent, value=season)
         super().__init__(parent, variable, sorted(model.SEASONS, reverse=True), width=0,
@@ -352,6 +374,53 @@ class SeasonPicker(Dropdown):
             self.font.measure(prefix + "、".join(names[:i]) + "、"),
             self.font.measure("　" + "、".join(names[i:]) + "）")))
         return prefix + "、".join(names[:middle]) + "、\n　" + "、".join(names[middle:]) + "）"
+
+    def make_option(self, parent, value, width, selected):
+        row = tk.Canvas(parent, background=PANEL, highlightthickness=0, borderwidth=0,
+                        width=1, takefocus=False, cursor="hand2")
+        title = row.create_text(12, 6, text=f"第 {value} 期", fill="#FFFFFF", font=(UI_FONT, 10, "bold"),
+                                anchor="nw")
+        names_x = row.bbox(title)[2] + 8
+        names = [ship["name"] for ship in model.SEASONS[value]["ships"]]
+        parts = [*(f"{name}、" for name in names[:-1]), f"{names[-1]}）"]
+        lines = ["（"]
+        for part in parts:
+            if lines[-1] != "（" and self.font.measure(lines[-1] + part) > width - names_x - 28:
+                lines.append(part)
+            else:
+                lines[-1] += part
+        caption = row.create_text(names_x, 6, text="\n".join(lines), fill=SEASON_NAMES, font=self.font,
+                                  anchor="nw", justify="left")
+        height = max(row.bbox(title)[3], row.bbox(caption)[3]) + 6
+        row.configure(height=height)
+        if selected:
+            row.create_rectangle(0, 5, 3, height - 5, fill=SEASON_MARK, width=0)
+
+        hovered = False
+        base_color = SEASON_SELECTED if selected else PANEL
+
+        def paint(*_):
+            active = hovered or row.focus_get() is row
+            row.configure(background=SEASON_HOVER if active and not selected else base_color)
+
+        def point(inside):
+            nonlocal hovered
+            hovered = inside
+            paint()
+
+        def choose(event):
+            if 0 <= event.x < row.winfo_width() and 0 <= event.y < row.winfo_height():
+                self.select(value)
+                return "break"
+
+        row.bind("<Enter>", lambda event: point(True))
+        row.bind("<Leave>", lambda event: point(False))
+        row.bind("<FocusIn>", paint)
+        row.bind("<FocusOut>", paint)
+        row.bind("<ButtonRelease-1>", choose)
+        row.bind("<space>", lambda event: self.select(value))
+        paint()
+        return row
 
 
 class ResultTable(ttk.Frame):
@@ -503,6 +572,10 @@ class ResearchApp:
         style.layout("Dropdown.TButton", style.layout("TMenubutton"))
         style.configure("Dropdown.TButton", anchor="w", justify="left", padding=(5, 2), background=FIELD,
                         foreground=WHITE, arrowcolor=CYAN, bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE)
+        style.configure("Season.Dropdown.TButton", padding=(9, 4), background=SEASON_FIELD,
+                        bordercolor=SEASON_EDGE, lightcolor=SEASON_EDGE, darkcolor=SEASON_EDGE)
+        style.map("Season.Dropdown.TButton", background=[("pressed", SEASON_SELECTED), ("active", "#1C395C")],
+                  bordercolor=[("focus", SEASON_MARK)])
         style.configure("DropdownItem.TButton", anchor="w", justify="left", padding=(8, 4))
         style.configure("SelectedDropdown.TButton", anchor="w", justify="left", padding=(8, 4),
                         background=BLUE, foreground=WHITE)
@@ -515,6 +588,19 @@ class ResearchApp:
         style.map("Treeview", background=[("selected", "#244D77")], foreground=[("selected", WHITE)])
         style.configure("Vertical.TScrollbar", background=EDGE, troughcolor=FIELD,
                         bordercolor=FIELD, lightcolor=EDGE, darkcolor=EDGE, arrowcolor=WHITE, relief="flat")
+        self.season_scroll_images = [
+            ImageTk.PhotoImage(Image.new("RGB", size, color), master=self.root)
+            for size, color in (((9, 1), "#0F2038"), ((9, 18), "#2C5584"), ((9, 18), "#437AB8"))
+        ]
+        track, thumb, hover_thumb = self.season_scroll_images
+        style.element_create("Season.Scrollbar.trough", "image", track, sticky="nswe")
+        style.element_create("Season.Scrollbar.thumb", "image", thumb, ("pressed", hover_thumb),
+                             ("active", hover_thumb), sticky="nswe")
+        style.layout(SeasonPicker.scrollbar_style, [
+            ("Season.Scrollbar.trough", {"sticky": "ns", "children": [
+                ("Season.Scrollbar.thumb", {"sticky": "nswe", "expand": "1"}),
+            ]}),
+        ])
         for button, size, padding in (("Accent.TButton", 12, (16, 8)), ("Copy.TButton", 10, (12, 4))):
             style.configure(button, background=BLUE, foreground=WHITE, padding=padding,
                             bordercolor="#4F93DD", lightcolor=BLUE, darkcolor=BLUE,
