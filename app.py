@@ -210,7 +210,7 @@ class GlassPanel(tk.Frame):
 
 class HelpTip(ttk.Button):
     def __init__(self, parent, description, command=None, **options):
-        options = {"text": "?", "width": 2, "style": "Help.TButton"} | options
+        options = {"text": "?", "style": "Help.TButton"} | options
         super().__init__(parent, command=command or self.show, **options)
         self.description = description
         self.pending = None
@@ -717,8 +717,6 @@ class ResearchApp:
             style.map(button, background=[("pressed", p["accent_pressed"]), ("active", p["accent_hover"])])
         style.configure("Section.TLabel", font=(UI_FONT, 11, "bold"))
         style.configure("Help.TLabel", font=(UI_FONT, 9), foreground=muted)
-        style.configure("Help.TButton", font=(UI_FONT, 9, "bold"), foreground=value, padding=(1, 0),
-                        background=panel, bordercolor=edge)
         style.configure("Tooltip.TLabel", background=field, foreground=text, padding=(10, 7),
                         relief="solid", borderwidth=1, bordercolor=field_border)
         style.configure("Difference.TLabel", font=(UI_FONT, 10, "bold"), foreground=value)
@@ -768,9 +766,27 @@ class ResearchApp:
             ]}),
         ])
 
+        images["help"] = [self.make_help_icon(highlighted) for highlighted in (False, True)]
+        normal, highlight = images["help"]
+        style.element_create("Help.Button.icon", "image", normal, ("active", highlight), ("focus", highlight))
+        style.layout("Help.TButton", [("Help.Button.icon", {"sticky": ""})])
+        style.configure("Help.TButton", background=panel, borderwidth=0, padding=0)
+
         images["toggle"] = [self.draw_theme_icon(hovered) for hovered in (False, True)]
         style.layout("Theme.TButton", [("Button.label", {"sticky": "nswe"})])
         style.configure("Theme.TButton", background=p["header"], padding=0, borderwidth=0)
+
+    def make_help_icon(self, highlighted):
+        p = self.palette
+        icon = Image.new("RGBA", (60, 60))
+        draw = ImageDraw.Draw(icon)
+        draw.ellipse((4, 4, 55, 55), fill=p["field_hover" if highlighted else "field"],
+                     outline=p["marker" if highlighted else "field_border"], width=3)
+        color = p["value"]
+        draw.arc((21, 14, 39, 32), 180, 450, fill=color, width=4)
+        draw.line((30, 30, 30, 36), fill=color, width=4)
+        draw.ellipse((28, 41, 32, 45), fill=color)
+        return ImageTk.PhotoImage(icon.resize((20, 20), Image.Resampling.LANCZOS), master=self.root)
 
     def draw_theme_icon(self, hovered):
         p = self.palette
