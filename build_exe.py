@@ -25,6 +25,7 @@ def main():
         "--add-data", f"{root / 'data' / 'development.json'}:data",
         "--add-data", f"{root / 'data' / 'legacy.json'}:data",
         "--add-data", f"{root / 'data' / 'projects.json'}:data",
+        "--add-data", f"{root / 'data' / 'seasons.json'}:data",
         "--distpath", str(root),
         "--workpath", str(build_dir / "work"),
         "--specpath", str(build_dir),

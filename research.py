@@ -18,13 +18,16 @@ def load_json(path):
 LEGACY = load_json(DATA / "legacy.json")
 PROJECT_DATA = load_json(DATA / "projects.json")
 DEVELOPMENT = load_json(DATA / "development.json")
-SHIPS = tuple(DEVELOPMENT["ships"])
+SEASONS = {int(number): data for number, data in load_json(DATA / "seasons.json").items()}
+LATEST_SEASON = max(SEASONS)
+PROJECTS = {number: tuple(p for p in PROJECT_DATA["projects"] if p["series"] == number) for number in SEASONS}
+SHIPS = tuple(SEASONS[LATEST_SEASON]["ships"])
 SHIP_IDS = tuple(ship["id"] for ship in SHIPS)
-TARGET_BY_UPSTREAM = {ship["upstream"]: ship for ship in SHIPS}
+TARGET_BY_UPSTREAM = {ship["upstream"]: ship for data in SEASONS.values() for ship in data["ships"]}
 PR_IDS = tuple(ship["id"] for ship in SHIPS if ship["rarity"] == "pr")
 DR_IDS = tuple(ship["id"] for ship in SHIPS if ship["rarity"] == "dr")
 TARGETS = (*SHIP_IDS, "gear", "mind")
-GEAR = DEVELOPMENT["rainbow_gear"]
+GEAR = {**DEVELOPMENT["rainbow_gear"], **SEASONS[LATEST_SEASON]["gear"]}
 LEVEL_30, FATE = "30等", "天運"
 CATEGORIES = dict(B="資料收集", C="基礎研究", D="定向研發", E="試驗品募集",
                   G="資金募集", H="魔方解析", Q="艦裝解析", T="研究委託")
@@ -35,19 +38,19 @@ FALLBACK_RULES = {
 }
 
 
-def _ship_goals(rarity, fate):
+def ship_goals(rarity, season=LATEST_SEASON):
     level_30 = DEVELOPMENT[rarity][30]
-    return {LEVEL_30: level_30, FATE: level_30 + fate["additional"] - fate["directed_catchup"]
-            - fate["completion_plan"]}
+    fate = DEVELOPMENT["fate_simulation"][rarity]
+    catchup = fate["directed_catchup"] if rarity == "dr" else fate["directed_catchup"] // sum(
+        ship["rarity"] == "pr" for ship in SEASONS[season]["ships"])
+    return {LEVEL_30: level_30, FATE: level_30 + fate["additional"] - catchup - fate["completion_plan"]}
 
 
-SHIP_GOALS = {rarity: _ship_goals(rarity, fate) for rarity, fate in DEVELOPMENT["fate_simulation"].items()}
-BLUEPRINT_BASELINES = {ship["id"]: SHIP_GOALS[ship["rarity"]][FATE] for ship in SHIPS}
-BLUEPRINT_BASELINES["gear"] = GEAR["default_goal"] * GEAR["per_item"]
+SHIP_GOALS = {rarity: ship_goals(rarity) for rarity in DEVELOPMENT["fate_simulation"]}
 
 
-def ship_goal_selection(rarity, total):
-    return LEVEL_30 if total <= SHIP_GOALS[rarity][LEVEL_30] else FATE
+def ship_goal_selection(rarity, total, season=LATEST_SEASON):
+    return LEVEL_30 if total <= ship_goals(rarity, season)[LEVEL_30] else FATE
 
 
 @dataclass(frozen=True)
@@ -158,11 +161,12 @@ class Result:
     converged: bool
 
 
-def default_profile():
+def default_profile(season=LATEST_SEASON):
+    data = SEASONS[season]
     return {
         "settings": asdict(Settings()),
-        "ships": {s["id"]: asdict(ShipProgress(0, 0, SHIP_GOALS[s["rarity"]][FATE])) for s in SHIPS},
-        "gear": asdict(GearProgress(0, 0, GEAR["default_goal"])),
+        "ships": {s["id"]: asdict(ShipProgress(0, 0, ship_goals(s["rarity"], season)[FATE])) for s in data["ships"]},
+        "gear": asdict(GearProgress(0, 0, GEAR["default_goal"])) if data["gear"] else None,
         "deadline": "2027-07-07",
     }
 
@@ -176,18 +180,20 @@ def gear_deficit(progress):
     return max(0, (progress.goal - progress.owned) * GEAR["per_item"] - progress.blueprints)
 
 
-def deficits(ships, gear):
-    values = {ship["id"]: ship_deficit(ship["rarity"], ships[ship["id"]]) for ship in SHIPS}
-    values["gear"] = gear_deficit(gear)
+def deficits(ships, gear, season=LATEST_SEASON):
+    values = {ship["id"]: ship_deficit(ship["rarity"], ships[ship["id"]]) for ship in SEASONS[season]["ships"]}
+    values["gear"] = gear_deficit(gear) if gear is not None and SEASONS[season]["gear"] else 0
     return values
 
 
-def weight_scores(settings):
+def weight_scores(settings, season=LATEST_SEASON):
     basis = LEGACY["weights"]
-    pr = (basis["pr"] * basis["normalization"]) / (
-        1 + settings.dr_to_pr + settings.gear_to_dr / 5)
-    dr = pr * settings.dr_to_pr
-    return pr, dr, dr * settings.gear_to_dr, basis["mind"] * settings.mind / 100
+    data = SEASONS[season]
+    dr_ratio = settings.dr_to_pr if any(ship["rarity"] == "dr" for ship in data["ships"]) else 0
+    gear_ratio = settings.gear_to_dr if data["gear"] else 0
+    pr = (basis["pr"] * basis["normalization"]) / (1 + dr_ratio + gear_ratio / 5)
+    dr = pr * dr_ratio
+    return pr, dr, dr * gear_ratio, basis["mind"] * settings.mind / 100
 
 
 def cost_score(option, settings):
@@ -198,17 +204,17 @@ def cost_score(option, settings):
             + basis["fixed_click"] * settings.casual)
 
 
-def rewards(group, hours, recipient=None):
+def rewards(group, hours, recipient=None, *, season=LATEST_SEASON):
     table = LEGACY["projects"][group]["hourly"]
-    by_ship = {}
-    for rarity, ship_ids in (("pr", PR_IDS), ("dr", DR_IDS)):
-        total = hours * table[rarity]
-        for sid in ship_ids:
-            if recipient is None:
-                by_ship[sid] = total / len(ship_ids)
-            else:
-                by_ship[sid] = total if recipient == sid else 0.0
-    return (*[by_ship[s] for s in SHIP_IDS], hours * table["gear"], hours * table["mind"])
+    data = SEASONS[season]
+    ships = data["ships"]
+    totals = {rarity: hours * table[rarity] for rarity in ("pr", "dr")}
+    if recipient is None:
+        counts = {rarity: sum(s["rarity"] == rarity for s in ships) for rarity in totals}
+        ship_rewards = (totals[s["rarity"]] / counts[s["rarity"]] for s in ships)
+    else:
+        ship_rewards = (totals[s["rarity"]] if s["id"] == recipient else 0.0 for s in ships)
+    return (*ship_rewards, hours * table["gear"] if data["gear"] else 0.0, hours * table["mind"])
 
 
 def project_rule(project):
@@ -217,7 +223,8 @@ def project_rule(project):
     hour = f"{hours:g}"
     prefix = f"S{project['series']}"
     if kind == "D":
-        reward = next(x["name"][12:] for x in project["output"] if x["name"].startswith("Blueprint - "))
+        reward = next(x["name"][12:] for x in project["output"]
+                      if x["name"].startswith(("Blueprint - ", "Blueprint – ")))
         ship = TARGET_BY_UPSTREAM[reward]
         return f"{ship['rarity']}{hour}", f"{prefix}-{ship['id']}-{hour}", ship["id"], ship["name"]
     if kind == "E":
@@ -241,10 +248,13 @@ def allow_project(settings, kind, hours, coins, cubes, parts):
             and (settings.allow_parts or parts == 0) and (settings.allow_scrap or kind != "E"))
 
 
-def build_options(settings, *, completed_ships=()):
+def build_options(settings, *, completed_ships=(), season=LATEST_SEASON):
     groups = {}
-    for project in PROJECT_DATA["projects"]:
+    ships = SEASONS[season]["ships"]
+    for project in PROJECTS[season]:
         group, selector, ship, ship_name = project_rule(project)
+        if group not in LEGACY["projects"]:
+            continue
         groups.setdefault((group, selector), []).append((project, ship, ship_name))
 
     options = []
@@ -257,14 +267,14 @@ def build_options(settings, *, completed_ships=()):
         assert all(known_cost(p) == (coins, cubes, parts) and p["time"] == item["time"] for p, _, _ in projects)
         weight = legacy["spawn"]
         if ship:
-            weight /= len(DR_IDS if group.startswith("dr") else PR_IDS)
+            weight /= sum(group.startswith(s["rarity"]) for s in ships)
         label = f"{ship_name or CATEGORIES[kind]}｜{hours:g}h"
         if kind == "E":
             label += f"｜{item['name']}"
         offered = (allow_project(settings, kind, hours, coins, cubes, parts)
                    and (ship not in completed_ships or hours == 0.5))
         options.append(Option(group, label, selector, tuple(p["name"] for p, _, _ in projects), hours,
-                              coins, cubes, parts, weight, kind == "D", rewards(group, hours, ship), offered,
+                              coins, cubes, parts, weight, kind == "D", rewards(group, hours, ship, season=season), offered,
                               recipient=ship))
     return options
 
@@ -323,9 +333,9 @@ def selection_mix(options, raw, ranks, cutoff):
     return mix, refresh_used, fail
 
 
-def priority(options, settings, factors, *, remaining=None, historical=False):
-    pr, dr, gear, mind = weight_scores(settings)
-    values = tuple(dr if sid in DR_IDS else pr for sid in SHIP_IDS) + (gear, mind)
+def priority(options, settings, factors, *, remaining=None, historical=False, season=LATEST_SEASON):
+    pr, dr, gear, mind = weight_scores(settings, season)
+    values = tuple(dr if ship["rarity"] == "dr" else pr for ship in SEASONS[season]["ships"]) + (gear, mind)
     gain = {id(o): sum(m * v * f for m, v, f in zip(o.reward, values, factors)) for o in options}
     cost = {id(o): cost_score(o, settings) for o in options}
     gaps = {} if remaining is None else remaining
@@ -361,7 +371,7 @@ def priority(options, settings, factors, *, remaining=None, historical=False):
     mix, refresh, failure = selection_mix(ordered, raw, ranks, settings.cutoff)
     hours = mean_side(mix, [o.hours for o in ordered])
     per_day = LEGACY["refresh"]["focus_hours"] / hours if hours > 0 else 0.0
-    rates = tuple(mean_side(mix, [o.reward[j] for o in ordered]) * per_day for j in range(len(TARGETS)))
+    rates = tuple(mean_side(mix, [o.reward[j] for o in ordered]) * per_day for j in range(len(values)))
     resources = tuple(mean_side(mix, [getattr(o, k) for o in ordered]) * per_day
                       for k in ("coins", "cubes", "parts"))
     denom = mean_side(mix, costs)
@@ -370,44 +380,50 @@ def priority(options, settings, factors, *, remaining=None, historical=False):
     return rows, rates, resources, per_day, new_ratio, adjusted, refresh, failure, converged
 
 
-def export_filter(rows, cutoff, fallback, *, earlier_series_only=False):
+def export_filter(rows, cutoff, fallback, *, other_seasons_only=False, season=LATEST_SEASON):
     if not rows:
         return ""
     before = dict.fromkeys(row.option.selector for row in rows if row.rank <= cutoff)
     after = dict.fromkeys(row.option.selector for row in rows if row.rank > cutoff)
     selectors = [*before, "reset", *(selector for selector in after if selector not in before)]
     if fallback:
-        if earlier_series_only:
+        if other_seasons_only:
             selectors.extend(f"S{series}-{rule}" for rule in FALLBACK_RULES[fallback]
-                             for series in range(1, PROJECT_DATA["series"]))
+                             for series in SEASONS if series != season)
         else:
             selectors.append(fallback)
     return " > ".join(selectors)
 
 
-def simulate(settings, ships, equipment, deadline, today=None):
+def simulate(settings, ships, equipment, deadline, today=None, *, season=LATEST_SEASON):
     start = today or date.today()
-    remaining = deficits(ships, equipment)
-    completed_ships = {sid for sid in SHIP_IDS if remaining[sid] == 0}
-    factors = tuple(remaining[s] / BLUEPRINT_BASELINES[s] if settings.use_deficits else 1.0
-                    for s in TARGETS[:-1]) + (1.0,)
+    data = SEASONS[season]
+    roster = data["ships"]
+    remaining = deficits(ships, equipment, season)
+    completed_ships = {ship["id"] for ship in roster if remaining[ship["id"]] == 0}
+    baselines = {ship["id"]: ship_goals(ship["rarity"], season)[FATE] for ship in roster}
+    baselines["gear"] = GEAR["default_goal"] * GEAR["per_item"]
+    factors = tuple(remaining[sid] / baseline if settings.use_deficits else 1.0
+                    for sid, baseline in baselines.items()) + (1.0,)
     rows, rates, resources, attempts, reference, adjusted, refresh, failure, settled = priority(
-        build_options(settings, completed_ships=completed_ships), settings, factors,
-        remaining=remaining if settings.use_deficits else None)
+        build_options(settings, completed_ships=completed_ships, season=season), settings, factors,
+        remaining=remaining if settings.use_deficits else None, season=season)
     left_days = (deadline - start).days
     estimates = []
-    for target, name in [*((s["id"], s["name"]) for s in SHIPS), ("gear", GEAR["name"])]:
+    targets = [(s["id"], s["name"]) for s in roster]
+    if data["gear"]:
+        targets.append(("gear", data["gear"]["name"]))
+    for (target, name), rate in zip(targets, rates):
         left = remaining[target]
-        rate = rates[TARGETS.index(target)]
         finish = start if left == 0 else start + timedelta(days=math.ceil(left / rate)) if rate > 1e-9 else None
         needed = left / left_days if left_days > 0 else None
         estimates.append(Estimate(name, left, rate, needed, finish))
-    text = export_filter(rows, settings.cutoff, settings.fallback, earlier_series_only=bool(completed_ships))
+    text = export_filter(rows, settings.cutoff, settings.fallback, other_seasons_only=bool(completed_ships), season=season)
     if settings.use_deficits and not any(remaining.values()) and settings.mind == 0:
         text = ""
     return Result(rows, text, tuple(estimates), reference, adjusted, refresh, failure, *resources, attempts,
-                  sum(rates[TARGETS.index(x)] for x in PR_IDS),
-                  sum(rates[TARGETS.index(x)] for x in DR_IDS), rates[-1], settled)
+                  sum(rate for ship, rate in zip(roster, rates) if ship["rarity"] == "pr"),
+                  sum(rate for ship, rate in zip(roster, rates) if ship["rarity"] == "dr"), rates[-1], settled)
 
 
 def export_csv(result, path):

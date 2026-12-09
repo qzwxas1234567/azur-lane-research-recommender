@@ -19,6 +19,23 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual((s.coins, s.cubes, s.mind, s.casual, s.cutoff), (0, 0, 0, 0, 14))
         self.assertEqual((s.dr_to_pr, s.gear_to_dr), (1e16, 100))
 
+    def test_all_seasons_have_rosters_and_matching_research(self):
+        self.assertEqual(tuple(r.SEASONS), tuple(range(1, 10)))
+        self.assertEqual(sum(map(len, r.PROJECTS.values())), 674)
+        for season, data in r.SEASONS.items():
+            with self.subTest(season=season):
+                profile = r.default_profile(season)
+                ships = {sid: r.ShipProgress(**p) for sid, p in profile["ships"].items()}
+                gear = r.GearProgress(**profile["gear"]) if profile["gear"] else None
+                report = r.simulate(r.Settings(), ships, gear, date(2027, 7, 7), season=season)
+                self.assertEqual(len(ships), 6 if season < 3 else 5)
+                self.assertEqual(len(report.estimates), len(ships) + bool(data["gear"]))
+                self.assertEqual({row.option.recipient for row in report.rows if row.option.recipient}, set(ships))
+                self.assertTrue(all(row.option.selector.startswith(f"S{season}-") for row in report.rows))
+                self.assertTrue(all(row.option.reward[-2] == 0 for row in report.rows) if season == 1 else gear is not None)
+        self.assertEqual(r.ship_goals("pr", 1)[r.FATE], 428)
+        self.assertEqual(r.ship_goals("pr", 2)[r.FATE], 403)
+
     def test_legacy_regression(self):
         # Rounded values are from the original workbook using E9=1e17,
         # E10=100, E7=200, and an E11 threshold of 16.

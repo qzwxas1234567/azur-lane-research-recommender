@@ -1,0 +1,103 @@
+{
+  "1": {
+    "source": "https://forum.gamer.com.tw/C.php?bsn=32550&snA=7744",
+    "gear": null,
+    "ships": [
+      {"id": "neptune", "name": "海王星", "rarity": "pr", "upstream": "Neptune"},
+      {"id": "monarch", "name": "君主", "rarity": "pr", "upstream": "Monarch"},
+      {"id": "ibuki", "name": "伊吹", "rarity": "pr", "upstream": "Ibuki"},
+      {"id": "izumo", "name": "出雲", "rarity": "pr", "upstream": "Izumo"},
+      {"id": "roon", "name": "羅恩", "rarity": "pr", "upstream": "Roon"},
+      {"id": "saintlouis", "name": "路易九世", "rarity": "pr", "upstream": "Saint Louis"}
+    ]
+  },
+  "2": {
+    "source": "https://forum.gamer.com.tw/Co.php?bsn=32550&sn=57618",
+    "gear": {"name": "試作型雙聯裝457mm主炮Mk A", "short": "雙聯457mm"},
+    "ships": [
+      {"id": "azuma", "name": "吾妻", "rarity": "dr", "upstream": "Azuma"},
+      {"id": "friedrich", "name": "腓特烈大帝", "rarity": "dr", "upstream": "Friedrich der Große"},
+      {"id": "seattle", "name": "西雅圖", "rarity": "pr", "upstream": "Seattle"},
+      {"id": "georgia", "name": "喬治亞", "rarity": "pr", "upstream": "Georgia"},
+      {"id": "kitakaze", "name": "北風", "rarity": "pr", "upstream": "Kitakaze"},
+      {"id": "gascogne", "name": "加斯科涅", "rarity": "pr", "upstream": "Gascogne"}
+    ]
+  },
+  "3": {
+    "source": "https://forum.gamer.com.tw/C.php?bsn=32550&snA=2806",
+    "gear": {"name": "試作型三聯裝234mm主炮", "short": "三聯234mm"},
+    "ships": [
+      {"id": "drake", "name": "德雷克", "rarity": "dr", "upstream": "Drake"},
+      {"id": "cheshire", "name": "柴郡", "rarity": "pr", "upstream": "Cheshire"},
+      {"id": "mainz", "name": "美因茨", "rarity": "pr", "upstream": "Mainz"},
+      {"id": "odin", "name": "奧丁", "rarity": "pr", "upstream": "Odin"},
+      {"id": "champagne", "name": "香檳", "rarity": "pr", "upstream": "Champagne"}
+    ]
+  },
+  "4": {
+    "source": "https://forum.gamer.com.tw/Co.php?bsn=32550&sn=76461",
+    "gear": {"name": "試作艦載型天雷", "short": "天雷"},
+    "ships": [
+      {"id": "hakuryu", "name": "白龍", "rarity": "dr", "upstream": "Hakuryuu"},
+      {"id": "agir", "name": "埃吉爾", "rarity": "dr", "upstream": "Agir"},
+      {"id": "anchorage", "name": "安克拉治", "rarity": "pr", "upstream": "Anchorage"},
+      {"id": "august", "name": "奧古斯特·馮·帕塞瓦爾", "rarity": "pr", "upstream": "August von Parseval"},
+      {"id": "marcopolo", "name": "馬可波羅", "rarity": "pr", "upstream": "Marco Polo"}
+    ]
+  },
+  "5": {
+    "source": "https://forum.gamer.com.tw/C.php?bsn=32550&page=73&snA=10773&tnum=1414",
+    "gear": {"name": "試作型四聯裝152mm主炮", "short": "四聯152mm"},
+    "ships": [
+      {"id": "plymouth", "name": "普利茅斯", "rarity": "dr", "upstream": "Plymouth"},
+      {"id": "brest", "name": "布雷斯特", "rarity": "dr", "upstream": "Brest"},
+      {"id": "rupprecht", "name": "魯普雷希特親王", "rarity": "pr", "upstream": "Prinz Rupprecht"},
+      {"id": "harbin", "name": "哈爾濱", "rarity": "pr", "upstream": "Harbin"},
+      {"id": "chkalov", "name": "契卡洛夫", "rarity": "pr", "upstream": "Chkalov"}
+    ]
+  },
+  "6": {
+    "source": "https://esportstw.com/news/394900/",
+    "gear": {"name": "試作型三聯裝203mmSKC主炮改", "short": "三聯203mm改"},
+    "ships": [
+      {"id": "kearsarge", "name": "奇爾沙治", "rarity": "dr", "upstream": "Kearsarge"},
+      {"id": "hindenburg", "name": "興登堡", "rarity": "dr", "upstream": "Hindenburg"},
+      {"id": "shimanto", "name": "四萬十", "rarity": "pr", "upstream": "Shimanto"},
+      {"id": "schultz", "name": "菲利克斯·舒爾茨", "rarity": "pr", "upstream": "Felix Schultz"},
+      {"id": "flandre", "name": "法蘭德斯", "rarity": "pr", "upstream": "Flandre"}
+    ]
+  },
+  "7": {
+    "source": "https://forum.gamer.com.tw/Co.php?bsn=32550&sn=88624",
+    "gear": {"name": "試作艦載型La-9", "short": "La-9"},
+    "ships": [
+      {"id": "napoli", "name": "拿坡里", "rarity": "dr", "upstream": "Napoli"},
+      {"id": "nakhimov", "name": "納希莫夫海軍上將", "rarity": "dr", "upstream": "Admiral Nakhimov"},
+      {"id": "halford", "name": "哈爾福德", "rarity": "pr", "upstream": "Halford"},
+      {"id": "bayard", "name": "貝亞德", "rarity": "pr", "upstream": "Bayard"},
+      {"id": "daisen", "name": "大山", "rarity": "pr", "upstream": "Daisen"}
+    ]
+  },
+  "8": {
+    "source": "https://forum.gamer.com.tw/Co.php?bsn=32550&sn=91226",
+    "gear": {"name": "試作型四聯裝305mmSKC39主炮", "short": "四聯305mm"},
+    "ships": [
+      {"id": "goudenleeuw", "name": "金獅", "rarity": "dr", "upstream": "Gouden Leeuw"},
+      {"id": "mecklenburg", "name": "梅克倫堡", "rarity": "dr", "upstream": "Mecklenburg"},
+      {"id": "dmitri", "name": "德米特里·頓斯科伊", "rarity": "pr", "upstream": "Dmitri Donskoi"},
+      {"id": "kansas", "name": "堪薩斯", "rarity": "pr", "upstream": "Kansas"},
+      {"id": "vittorio", "name": "維托里奧·庫尼貝爾蒂", "rarity": "pr", "upstream": "Vittorio Cuniberti"}
+    ]
+  },
+  "9": {
+    "source": "https://forum.gamer.com.tw/Co.php?bsn=32550&sn=92920",
+    "gear": {"name": "試作艦載型Ta 152C-1/R14", "short": "Ta 152"},
+    "ships": [
+      {"id": "maximmelmann", "name": "馬克斯·英麥曼", "rarity": "dr", "upstream": "Max Immelmann"},
+      {"id": "valparaiso", "name": "瓦爾帕萊索", "rarity": "dr", "upstream": "Valparaiso"},
+      {"id": "duncan", "name": "鄧肯", "rarity": "pr", "upstream": "Duncan"},
+      {"id": "takahashi", "name": "高梁", "rarity": "pr", "upstream": "Takahashi"},
+      {"id": "orage", "name": "暴風雨", "rarity": "pr", "upstream": "Orage"}
+    ]
+  }
+}

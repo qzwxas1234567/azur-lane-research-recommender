@@ -9,6 +9,7 @@ import sys
 import tempfile
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
+import tkinter.font as tkfont
 
 from PIL import Image, ImageOps, ImageTk
 
@@ -47,25 +48,37 @@ SWITCHES = (
     ("allow_scrap", "允許拆解裝備", "取消勾選就排除須拆解裝備的試驗品募集。"),
     ("use_deficits", "依剩餘目標調整順位", "按還缺的張數加權，缺越多，該圖紙給分越高。"),
 )
-FALLBACK = {"只選第 9 期": "", "最短（可跨期）": "shortest", "最省（可跨期）": "cheapest"}
+FALLBACK = {"只選本期": "", "最短（可跨期）": "shortest", "最省（可跨期）": "cheapest"}
 SHIP_COLUMNS = ("level", "blueprints", "goal")
 GEAR_COLUMNS = ("owned", "blueprints", "goal")
 
 
 def load_profile():
-    default = model.default_profile()
+    default = {"settings": asdict(model.Settings()), "seasons": {}}
     if not PROFILE.exists():
         return default
     saved = model.load_json(PROFILE)
-    for group in ("settings", "gear"):
-        default[group].update(saved.get(group, {}))
-    for ship in model.SHIPS:
-        original = default["ships"][ship["id"]]
-        original.update(saved.get("ships", {}).get(ship["id"], {}))
-        rarity = ship["rarity"]
-        original["goal"] = model.SHIP_GOALS[rarity][model.ship_goal_selection(rarity, original["goal"])]
-    default["deadline"] = saved.get("deadline", default["deadline"])
+    default["settings"].update(saved.get("settings", {}))
+    default["seasons"].update(saved.get("seasons", {}))
+    legacy = {key: saved[key] for key in ("ships", "gear", "deadline") if key in saved}
+    if legacy:
+        default["seasons"].setdefault("9", legacy)
     return default
+
+
+def season_progress(profile, season):
+    defaults = model.default_profile(season)
+    saved = profile["seasons"].get(str(season), {})
+    for ship in model.SEASONS[season]["ships"]:
+        sid, rarity = ship["id"], ship["rarity"]
+        progress = defaults["ships"][sid]
+        progress.update(saved.get("ships", {}).get(sid, {}))
+        choice = model.ship_goal_selection(rarity, progress["goal"], season)
+        progress["goal"] = model.ship_goals(rarity, season)[choice]
+    if defaults["gear"] is not None:
+        defaults["gear"].update(saved.get("gear") or {})
+    defaults["deadline"] = saved.get("deadline", defaults["deadline"])
+    return defaults
 
 
 def write_profile(profile):
@@ -121,12 +134,112 @@ class HarborBackground(tk.Canvas):
         self.itemconfigure(self.image_id, image=self.photo)
 
 
+class SeasonPicker(ttk.Button):
+    def __init__(self, parent, season, on_select):
+        super().__init__(parent, style="Season.TButton", command=self.open, width=30)
+        self.season = season
+        self.on_select = on_select
+        self.popup = None
+        self.font = tkfont.Font(self, family="Microsoft JhengHei UI", size=10)
+        self.configure(text=self.caption(season, 320) + "  ▾")
+        self.bind("<Configure>", lambda event: self.configure(text=self.caption(self.season, event.width - 35) + "  ▾"))
+
+    def caption(self, season, width):
+        names = [ship["name"] for ship in model.SEASONS[season]["ships"]]
+        prefix = f"第{season}期（"
+        full = prefix + "、".join(names) + "）"
+        if self.font.measure(full) <= width:
+            return full
+        middle = min(range(1, len(names)), key=lambda i: max(
+            self.font.measure(prefix + "、".join(names[:i]) + "、"),
+            self.font.measure("　" + "、".join(names[i:]) + "）")))
+        return prefix + "、".join(names[:middle]) + "、\n　" + "、".join(names[middle:]) + "）"
+
+    def open(self):
+        if self.popup:
+            self.close()
+            return
+        popup = self.popup = tk.Toplevel(self)
+        popup.overrideredirect(True)
+        popup.transient(self.winfo_toplevel())
+        popup.configure(background=EDGE, padx=1, pady=1)
+        width = max(405, self.winfo_width())
+        height = 278
+        left = min(self.winfo_rootx(), self.winfo_screenwidth() - width)
+        top = self.winfo_rooty() + self.winfo_height()
+        if top + height > self.winfo_screenheight():
+            top = self.winfo_rooty() - height
+        popup.geometry(f"{width}x{height}+{max(0, left)}+{max(0, top)}")
+        canvas = tk.Canvas(popup, highlightthickness=0, background=PAPER)
+        scrollbar = ttk.Scrollbar(popup, orient="vertical", command=canvas.yview)
+        scrollbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        options = ttk.Frame(canvas)
+        window = canvas.create_window(0, 0, window=options, anchor="nw")
+        canvas.bind("<Configure>", lambda event: canvas.itemconfigure(window, width=event.width))
+        options.bind("<Configure>", lambda event: canvas.configure(scrollregion=canvas.bbox("all")))
+        buttons = []
+        ordered = sorted(model.SEASONS, reverse=True)
+        for season in ordered:
+            button = ttk.Button(options, text=self.caption(season, width - 44),
+                                style="SelectedSeason.TButton" if season == self.season else "Season.TButton",
+                                command=lambda value=season: self.select(value))
+            button.pack(fill="x", padx=3, pady=2)
+            buttons.append(button)
+
+        def move(step):
+            current = popup.focus_get()
+            index = buttons.index(current) if current in buttons else ordered.index(self.season)
+            candidate = buttons[max(0, min(len(buttons) - 1, index + step))]
+            candidate.focus_set()
+            if candidate.winfo_y() < canvas.canvasy(0):
+                canvas.yview_moveto(candidate.winfo_y() / options.winfo_height())
+            elif candidate.winfo_y() + candidate.winfo_height() > canvas.canvasy(canvas.winfo_height()):
+                canvas.yview_moveto((candidate.winfo_y() + candidate.winfo_height() - canvas.winfo_height())
+                                    / options.winfo_height())
+            return "break"
+
+        popup.bind("<Up>", lambda event: move(-1))
+        popup.bind("<Down>", lambda event: move(1))
+        popup.bind("<Return>", lambda event: popup.focus_get().invoke() if popup.focus_get() in buttons else None)
+        popup.bind("<Escape>", lambda event: self.close())
+        popup.bind("<MouseWheel>", lambda event: canvas.yview_scroll(-1 if event.delta > 0 else 1, "units"))
+        popup.bind("<ButtonPress-1>", self.close_on_outside_click)
+        popup.update_idletasks()
+        popup.grab_set()
+        selected = buttons[ordered.index(self.season)]
+        selected.focus_set()
+        canvas.yview_moveto(selected.winfo_y() / max(1, options.winfo_height()))
+
+    def close_on_outside_click(self, event):
+        popup = self.popup
+        if popup and not (0 <= event.x_root - popup.winfo_rootx() < popup.winfo_width()
+                          and 0 <= event.y_root - popup.winfo_rooty() < popup.winfo_height()):
+            self.close()
+
+    def close(self):
+        if self.popup:
+            self.popup.grab_release()
+            self.popup.destroy()
+            self.popup = None
+            self.focus_set()
+
+    def select(self, season):
+        self.close()
+        self.season = season
+        self.configure(text=self.caption(season, self.winfo_width() - 35) + "  ▾")
+        self.on_select(season)
+
+
 class ResearchApp:
     def __init__(self, root):
         self.root = root
         self.root.title(APP_NAME)
         self.root.geometry("1220x840")
         self.root.minsize(1060, 770)
+        self.season = model.LATEST_SEASON
+        self.drafts = {}
         self.result = None
         self.status = tk.StringVar(value="")
         self.filter_summary = tk.StringVar(value="")
@@ -137,7 +250,7 @@ class ResearchApp:
             artwork = original.convert("RGB")
         top = HarborBackground(root, artwork, header=True)
         top.pack(fill="x")
-        top.create_text(25, 12, text="第 9 期科研推薦器", anchor="nw", fill=WHITE,
+        top.create_text(25, 12, text="科研推薦器", anchor="nw", fill=WHITE,
                         font=("Microsoft JhengHei UI", 19, "bold"))
         top.create_text(26, 51, text="輸入進度與偏好，產生 ALAS 自訂科研過濾器", anchor="nw", fill="#E3F2FF",
                         font=("Microsoft JhengHei UI", 10))
@@ -163,16 +276,13 @@ class ResearchApp:
         self.build_forecast()
 
         try:
-            profile = load_profile()
+            self.profile = load_profile()
         except (OSError, ValueError, TypeError, AttributeError) as exc:
             messagebox.showwarning(APP_NAME, f"本機設定讀取失敗，暫以預設開啟。\n{exc}", parent=self.root)
-            profile = model.default_profile()
-        self.fill(profile)
-        for fields in (*self.ship_fields.values(), self.gear_fields):
-            for variable in fields.values():
-                variable.trace_add("write", self.update_differences)
-        self.update_differences()
-        self.compute(switch=False)
+            self.profile = {"settings": asdict(model.Settings()), "seasons": {}}
+        self.fill_settings(self.profile["settings"])
+        self.build_progress()
+        self.compute(switch=False, save=False)
 
     def configure_style(self):
         style = ttk.Style(self.root)
@@ -196,6 +306,10 @@ class ResearchApp:
             style.map(control, bordercolor=[("focus", BLUE)], fieldbackground=[("readonly", WHITE)])
         style.configure("TButton", background=ICE, foreground=INK, bordercolor=EDGE)
         style.map("TButton", background=[("pressed", EDGE), ("active", "#D3E8F9")])
+        style.configure("Season.TButton", anchor="w", justify="left", padding=(8, 4))
+        style.configure("SelectedSeason.TButton", anchor="w", justify="left", padding=(8, 4),
+                        background=BLUE, foreground=WHITE)
+        style.map("SelectedSeason.TButton", background=[("active", "#1A74B6")])
         style.configure("Treeview", rowheight=26, background=WHITE, fieldbackground=WHITE,
                         bordercolor=EDGE, foreground=INK, font=("Microsoft JhengHei UI", 10))
         style.configure("Treeview.Heading", background=ICE, foreground=INK, bordercolor=EDGE,
@@ -230,8 +344,14 @@ class ResearchApp:
         self.inputs.columnconfigure(1, weight=1)
         weights = ttk.LabelFrame(self.inputs, text="科研權重與限制", padding=8)
         weights.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
-        progress = ttk.LabelFrame(self.inputs, text="目前進度與目標", padding=11)
-        progress.grid(row=0, column=1, sticky="new", padx=(10, 0))
+        self.progress_panel = ttk.LabelFrame(self.inputs, text="目前進度與目標", padding=10)
+        self.progress_panel.grid(row=0, column=1, sticky="new", padx=(10, 0))
+        self.progress_panel.columnconfigure(1, weight=1)
+        ttk.Label(self.progress_panel, text="期數", style="Section.TLabel").grid(row=0, column=0, padx=(2, 10), sticky="w")
+        self.season_picker = SeasonPicker(self.progress_panel, self.season, self.change_season)
+        self.season_picker.grid(row=0, column=1, sticky="ew", pady=(0, 5))
+        self.progress_body = ttk.Frame(self.progress_panel)
+        self.progress_body.grid(row=1, column=0, columnspan=2, sticky="ew")
         weights.columnconfigure(2, weight=1)
         self.numbers = {}
         for row, (key, label, help_text) in enumerate(NUMERIC_FIELDS):
@@ -261,32 +381,69 @@ class ResearchApp:
         ttk.Button(weights, text="還原權重預設", command=self.restore_weights).grid(
             row=i + 1, column=0, columnspan=2, sticky="w", pady=(5, 0))
 
+    def build_progress(self):
+        progress = self.progress_body
+        for widget in progress.winfo_children():
+            widget.destroy()
+        data = model.SEASONS[self.season]
         progress.columnconfigure(0, weight=1)
         for j, label in enumerate(("科研艦", "開發等級", "持有藍圖", "目標", "藍圖差額")):
             ttk.Label(progress, text=label, style="Section.TLabel").grid(row=0, column=j, sticky="w", padx=2)
         self.ship_fields = {}
         self.ship_differences = {}
-        for r, ship in enumerate(model.SHIPS, 1):
-            ttk.Label(progress, text=ship["name"] + ("（彩）" if ship["rarity"] == "dr" else "（金）")).grid(
+        for r, ship in enumerate(data["ships"], 1):
+            ttk.Label(progress, text=ship["name"] + ("（彩）" if ship["rarity"] == "dr" else "（金）"),
+                      wraplength=128).grid(
                 row=r, column=0, sticky="w", pady=4, padx=2)
-            choices = tuple(model.SHIP_GOALS[ship["rarity"]])
+            choices = tuple(model.ship_goals(ship["rarity"], self.season))
             self.ship_fields[ship["id"]], self.ship_differences[ship["id"]] = self.progress_fields(
                 progress, r, SHIP_COLUMNS, goal_choices=choices)
-        ttk.Separator(progress).grid(row=6, column=0, columnspan=5, sticky="ew", pady=12)
-        for j, label in enumerate(("彩裝（Ta 152）", "持有裝備", "持有圖紙", "目標件數", "圖紙差額")):
-            ttk.Label(progress, text=label, style="Section.TLabel").grid(row=7, column=j, sticky="w", padx=2)
-        self.gear_fields, self.gear_difference = self.progress_fields(progress, 8, GEAR_COLUMNS)
+        row = len(data["ships"]) + 1
+        self.gear_fields = {}
+        self.gear_difference = None
+        if data["gear"]:
+            ttk.Separator(progress).grid(row=row, column=0, columnspan=5, sticky="ew", pady=9)
+            for j, label in enumerate((f"彩裝（{data['gear']['short']}）", "持有裝備", "持有圖紙", "目標件數", "圖紙差額")):
+                ttk.Label(progress, text=label, style="Section.TLabel", wraplength=128).grid(
+                    row=row + 1, column=j, sticky="w", padx=2)
+            self.gear_fields, self.gear_difference = self.progress_fields(progress, row + 2, GEAR_COLUMNS)
+            row += 3
         self.deadline = tk.StringVar()
-        ttk.Label(progress, text="截止日期").grid(row=9, column=0, sticky="w", padx=3, pady=(16, 0))
+        ttk.Label(progress, text="截止日期").grid(row=row, column=0, sticky="w", padx=3, pady=(10, 0))
         ttk.Entry(progress, textvariable=self.deadline, width=16).grid(
-            row=9, column=1, columnspan=4, sticky="w", padx=3, pady=(16, 0))
-        ttk.Label(progress, text="天運已預扣定向追趕與藍圖補完。\n"
-                  "本級已投入的進度可每 10 點折算 1 張，加到持有藍圖。\n"
-                  "裝備目標包含已持有件數。日期格式 YYYY-MM-DD。", wraplength=377, justify="left").grid(
-                      row=10, column=0, columnspan=5, sticky="w", padx=3, pady=12)
-        ttk.Label(progress, text="項目與消耗依第 9 期 ALAS。刷新機率和日均沿用 Excel 的第 5 期參數。",
+            row=row, column=1, columnspan=4, sticky="w", padx=3, pady=(10, 0))
+        notes = "天運已預扣定向追趕與藍圖補完。\n本級進度每 10 點可折算 1 張持有藍圖。"
+        if data["gear"]:
+            notes += "\n裝備目標包含已持有件數。"
+        ttk.Label(progress, text=notes, wraplength=372, justify="left").grid(
+                      row=row + 1, column=0, columnspan=5, sticky="w", padx=3, pady=8)
+        ttk.Label(progress, text="科研項目依所選期數。刷新機率與日均以第 5 期資料估算。",
                   style="Help.TLabel", wraplength=365, justify="left").grid(
-                      row=11, column=0, columnspan=5, sticky="w", padx=3)
+                      row=row + 2, column=0, columnspan=5, sticky="w", padx=3)
+        if self.season in self.drafts:
+            ships, gear, deadline = self.drafts[self.season]
+            for sid, fields in self.ship_fields.items():
+                for name, variable in fields.items():
+                    variable.set(ships[sid][name])
+            for name, variable in self.gear_fields.items():
+                variable.set(gear[name])
+            self.deadline.set(deadline)
+        else:
+            self.fill_progress(season_progress(self.profile, self.season))
+        for fields in (*self.ship_fields.values(), self.gear_fields):
+            for variable in fields.values():
+                variable.trace_add("write", self.update_differences)
+        self.update_differences()
+
+    def change_season(self, season):
+        if season == self.season:
+            return
+        ships = {sid: {key: var.get() for key, var in fields.items()} for sid, fields in self.ship_fields.items()}
+        gear = {key: var.get() for key, var in self.gear_fields.items()}
+        self.drafts[self.season] = ships, gear, self.deadline.get()
+        self.season = season
+        self.build_progress()
+        self.compute(switch=False, save=False)
 
     def progress_fields(self, pane, row, keys, *, goal_choices=()):
         result = {}
@@ -347,7 +504,8 @@ class ResearchApp:
         panel.pack(fill="x")
         cols = [("name","艦船／裝備",250),("remaining","還缺圖紙",90),("rate","估計日均",100),
                 ("target","截止日前需要日均",137),("date","估計達標日",119),("status","截止日判定",104)]
-        f, self.forecast_table = self.create_table(panel, cols, 7)
+        max_targets = max(len(data["ships"]) + bool(data["gear"]) for data in model.SEASONS.values())
+        f, self.forecast_table = self.create_table(panel, cols, max_targets)
         f.pack(fill="x")
         ttk.Label(panel, textvariable=self.forecast_summary, justify="left",
                   wraplength=940).pack(anchor="w", pady=14)
@@ -364,15 +522,15 @@ class ResearchApp:
             self.numbers[key].set(str(value).removesuffix(".0").upper())
         for key, _, _ in SWITCHES:
             self.switches[key].set(settings[key])
-        self.fallback.set(next((k for k, v in FALLBACK.items() if v == settings["fallback"]), "只選第 9 期"))
+        self.fallback.set(next((k for k, v in FALLBACK.items() if v == settings["fallback"]), "只選本期"))
 
-    def fill(self, profile):
-        self.fill_settings(profile["settings"])
-        for ship in model.SHIPS:
+    def fill_progress(self, profile):
+        for ship in model.SEASONS[self.season]["ships"]:
             sid = ship["id"]
             saved = profile["ships"][sid]
             for key, var in self.ship_fields[sid].items():
-                value = model.ship_goal_selection(ship["rarity"], saved[key]) if key == "goal" else str(saved[key])
+                value = (model.ship_goal_selection(ship["rarity"], saved[key], self.season)
+                         if key == "goal" else str(saved[key]))
                 var.set(value)
         for key, var in self.gear_fields.items():
             var.set(str(profile["gear"][key]))
@@ -380,26 +538,29 @@ class ResearchApp:
 
     def read_ship(self, ship):
         fields = self.ship_fields[ship["id"]]
-        goal = model.SHIP_GOALS[ship["rarity"]].get(fields["goal"].get())
+        goal = model.ship_goals(ship["rarity"], self.season).get(fields["goal"].get())
         if goal is None:
             raise ValueError(f"請選擇「{ship['name']}」的目標。")
         return model.ShipProgress(whole(fields["level"].get(), f"{ship['name']}的開發等級"),
                                   whole(fields["blueprints"].get(), f"{ship['name']}的持有藍圖"), goal)
 
     def read_gear(self):
+        if not self.gear_fields:
+            return None
         return model.GearProgress(**{key: whole(var.get(), "裝備進度") for key, var in self.gear_fields.items()})
 
     def update_differences(self, *_):
-        for ship in model.SHIPS:
+        for ship in model.SEASONS[self.season]["ships"]:
             field = self.ship_differences[ship["id"]]
             try:
                 field.set(f"{model.ship_deficit(ship['rarity'], self.read_ship(ship)):,}")
             except ValueError:
                 field.set("—")
-        try:
-            self.gear_difference.set(f"{model.gear_deficit(self.read_gear()):,}")
-        except ValueError:
-            self.gear_difference.set("—")
+        if self.gear_difference is not None:
+            try:
+                self.gear_difference.set(f"{model.gear_deficit(self.read_gear()):,}")
+            except ValueError:
+                self.gear_difference.set("—")
 
     def read(self):
         settings_values = {key: (whole if key == "cutoff" else decimal)(self.numbers[key].get(), label)
@@ -407,7 +568,7 @@ class ResearchApp:
         settings_values.update({key: var.get() for key, var in self.switches.items()})
         settings_values["fallback"] = FALLBACK[self.fallback.get()]
         settings = model.Settings(**settings_values)
-        ships = {ship["id"]: self.read_ship(ship) for ship in model.SHIPS}
+        ships = {ship["id"]: self.read_ship(ship) for ship in model.SEASONS[self.season]["ships"]}
         gear = self.read_gear()
         try:
             deadline = date.fromisoformat(self.deadline.get().strip().replace("/", "-"))
@@ -415,24 +576,46 @@ class ResearchApp:
             raise ValueError("請輸入有效的截止日期，例如 2027-07-07。") from error
         return settings, ships, gear, deadline
 
-    def compute(self, switch=True):
+    def compute(self, switch=True, *, save=True):
         try:
             settings, ships, gear, deadline = self.read()
-            result = model.simulate(settings, ships, gear, deadline)
+            result = model.simulate(settings, ships, gear, deadline, season=self.season)
         except (ValueError, OverflowError) as exc:
-            messagebox.showerror(APP_NAME, str(exc), parent=self.root)
+            if save:
+                messagebox.showerror(APP_NAME, str(exc), parent=self.root)
+            else:
+                self.result = None
+                for table in (self.table, self.forecast_table):
+                    table.delete(*table.get_children())
+                self.filter_summary.set(f"第 {self.season} 期尚未產生推薦。")
+                self.forecast_summary.set("")
+                self.show_filter("")
+                self.status.set(str(exc))
             return
         self.result = result
         self.render(settings, deadline)
-        profile = {"settings": asdict(settings), "ships": {s: asdict(p) for s, p in ships.items()},
-                   "gear": asdict(gear), "deadline": deadline.isoformat()}
-        try:
-            write_profile(profile)
-            self.status.set("已計算並儲存本機設定。" if switch else "已載入本機設定。")
-        except OSError as exc:
-            self.status.set(f"計算完成。本機設定未儲存（{exc}）。")
+        if save:
+            self.profile["settings"] = asdict(settings)
+            self.profile["seasons"][str(self.season)] = {
+                "ships": {sid: asdict(progress) for sid, progress in ships.items()},
+                "gear": asdict(gear) if gear is not None else None,
+                "deadline": deadline.isoformat(),
+            }
+            try:
+                write_profile(self.profile)
+                self.status.set(f"已儲存第 {self.season} 期的進度與設定。")
+            except OSError as exc:
+                self.status.set(f"計算完成。本機設定未儲存（{exc}）。")
+        else:
+            self.status.set(f"已載入第 {self.season} 期進度。")
         if switch:
             self.notebook.select(self.ranking)
+
+    def show_filter(self, text):
+        self.filter_text.configure(state="normal")
+        self.filter_text.delete("1.0", "end")
+        self.filter_text.insert("1.0", text)
+        self.filter_text.configure(state="disabled")
 
     def render(self, settings, deadline):
         r = self.result
@@ -446,12 +629,9 @@ class ResearchApp:
                         f"{row.score:,.1f}",stage), tags=("alt",) if row.rank % 2 == 0 else ())
         rank_count = r.rows[-1].rank if r.rows else 0
         self.filter_summary.set(
-            f"{rank_count} 個名次・{len(r.rows)} 條推薦規則・刷新前接受前 {min(settings.cutoff, rank_count)} 名"
+            f"第 {self.season} 期・{rank_count} 個名次・{len(r.rows)} 條推薦規則・刷新前接受前 {min(settings.cutoff, rank_count)} 名"
             if r.filter_string else "目前設定沒有需要匯出的過濾器。")
-        self.filter_text.configure(state="normal")
-        self.filter_text.delete("1.0","end")
-        self.filter_text.insert("1.0", r.filter_string)
-        self.filter_text.configure(state="disabled")
+        self.show_filter(r.filter_string)
 
         for i, entry in enumerate(r.estimates):
             state = ("已達標" if entry.remaining == 0 else "無法估算" if entry.finish is None
@@ -510,12 +690,16 @@ class ResearchApp:
 def main():
     parser = argparse.ArgumentParser(description=APP_NAME)
     parser.add_argument("--check", action="store_true", help="驗證本機資料與過濾器輸出，不啟動視窗")
+    parser.add_argument("--season", type=int, choices=sorted(model.SEASONS), default=model.LATEST_SEASON,
+                        help="指定 --check 要驗證的科研期數")
     args = parser.parse_args()
     if args.check:
         profile = load_profile()
-        ships = {k: model.ShipProgress(**v) for k, v in profile["ships"].items()}
-        result = model.simulate(model.Settings(**profile["settings"]), ships,
-                                model.GearProgress(**profile["gear"]), date.fromisoformat(profile["deadline"]))
+        current = season_progress(profile, args.season)
+        ships = {k: model.ShipProgress(**v) for k, v in current["ships"].items()}
+        gear = model.GearProgress(**current["gear"]) if current["gear"] is not None else None
+        result = model.simulate(model.Settings(**profile["settings"]), ships, gear,
+                                date.fromisoformat(current["deadline"]), season=args.season)
         print(result.filter_string or "目前沒有需要匯出的過濾器。")
         return
     root = tk.Tk()
