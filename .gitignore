@@ -1,5 +1,21 @@
-__pycache__/
-*.py[cod]
+# 本機進度、Python 路徑與執行環境
 .local/
 .venv/
+__pycache__/
+*.py[cod]
 *.tmp
+
+# 憑證、私密設定及含個人進度的工作檔
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.p12
+*.xlsx
+*.xlsm
+*.xls
+
+# 程式產生的預設匯出檔
+ALAS-filter.txt
+科研優先級.csv

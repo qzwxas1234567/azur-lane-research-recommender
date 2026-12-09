@@ -4,11 +4,13 @@
 
 ## 開啟程式
 
-在 Windows 雙擊「啟動.cmd」。其他環境請使用已安裝 Tkinter 的 Python 3.10 以上版本，於本資料夾執行以下指令。
+需要 Python 3.10 以上與 Tkinter，無須安裝其他 Python 套件。首次使用可執行 `python -m tkinter` 確認 Tkinter 能開啟視窗。
+
+在 Windows 雙擊「啟動.cmd」，也可以在專案資料夾執行以下指令。
 
     python app.py
 
-程式使用 Python 標準函式庫。可用以下指令在終端機驗證目前設定並印出過濾器。
+可用以下指令在終端機驗證目前設定並印出過濾器。
 
     python app.py --check
 
@@ -42,16 +44,20 @@
 - data/development.json 收錄金船、彩船各開發等級的累積需求。[開發船塢](https://wiki.biligame.com/blhx/开发船坞#蓝图需求)
 - 第 9 期定向項目按艦名列出，非定向船圖按稀有度平均分配。各艦定向的刷出權重以同稀有度平均分配。模型以固定分布估算，實際科研中，同一艦達標後的出現率會變動。ALAS 會略過 B 類資料收集和 T 類委託，所以兩類只留在參考資料中。[ALAS 自訂過濾器語法](https://github.com/LmeSzinc/AzurLaneAutoScript/wiki/filter_string_cn)
 
-每次產生推薦會把進度與偏好儲存在本機的 .local/profile.json。此目錄由 Git 忽略。資料檔以 JSON 保存，模型和操作介面分別位於 research.py 與 app.py。
+每次產生推薦會把進度與偏好儲存在 `.local/profile.json`。`.gitignore` 排除本機進度、原始 Excel 工作簿及預設檔名的匯出檔。若改用其他檔名匯出，請將檔案放到專案外或 `.local`。
+
+程式的共用資料以 JSON 儲存在 `data/`。計算、過濾規則與匯出格式位於 `research.py`，操作介面位於 `app.py`。
 
 ## 用 Git 保留變更
 
-修改後先用 git status 和 git diff 查看，再把打算記錄的檔案加入提交。若已設定 GitHub 遠端，git push 可同步本機提交。
+修改後先查看變更，選擇要提交的檔案，再檢查暫存區。以下以編輯 `research.py` 為例，設定 GitHub 遠端後可用 `git push` 同步本機提交。
 
     git status --short
     git diff
     git add research.py
+    git diff --cached
     git commit -m "說明這次修改"
+    git push
     git log --oneline -5
 
 ## 驗證
