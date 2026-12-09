@@ -141,6 +141,18 @@ class ResearchApp:
         style.configure("Section.TLabel", font=("Microsoft JhengHei UI", 11, "bold"), foreground="#203B52")
         style.configure("Help.TLabel", font=("Microsoft JhengHei UI", 9), foreground="#435865")
         style.configure("TNotebook.Tab", padding=(16, 7))
+        if "vista" in style.theme_names():
+            indicator = "Settings.Checkbutton.indicator"
+            if indicator not in style.element_names():
+                style.element_create(indicator, "from", "vista", "Checkbutton.indicator")
+            style.layout("Settings.TCheckbutton", [
+                ("Checkbutton.padding", {"sticky": "nswe", "children": [
+                    (indicator, {"side": "left"}),
+                    ("Checkbutton.focus", {"side": "left", "children": [
+                        ("Checkbutton.label", {"sticky": "w"}),
+                    ]}),
+                ]}),
+            ])
 
     def build_inputs(self):
         self.inputs.columnconfigure(0, weight=2)
@@ -164,7 +176,7 @@ class ResearchApp:
         for row, (key, label, help_text) in enumerate(SWITCHES, switch_start):
             var = tk.BooleanVar()
             self.switches[key] = var
-            ttk.Checkbutton(weights, text=label, variable=var).grid(
+            ttk.Checkbutton(weights, text=label, variable=var, style="Settings.TCheckbutton").grid(
                 row=row, column=0, columnspan=2, sticky="w", pady=1)
             ttk.Label(weights, text=help_text, style="Help.TLabel", wraplength=290, justify="left").grid(
                 row=row, column=2, sticky="w", pady=1)
