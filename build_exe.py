@@ -1,0 +1,35 @@
+"""Package the Windows application and its runtime data into a single EXE."""
+
+from pathlib import Path
+import subprocess
+import sys
+
+from app import APP_NAME
+
+
+def main():
+    if sys.platform != "win32":
+        raise SystemExit("請在 Windows 上打包科研推薦器.exe。")
+
+    root = Path(__file__).resolve().parent
+    build_dir = root / ".local" / "pyinstaller"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    command = [
+        sys.executable, "-m", "PyInstaller",
+        "--name", APP_NAME,
+        "--onefile", "--windowed", "--noupx", "--noconfirm",
+        "--icon", str(root / "assets" / "app.ico"),
+        "--add-data", f"{root / 'assets' / 'app.png'}:assets",
+        "--add-data", f"{root / 'data' / 'development.json'}:data",
+        "--add-data", f"{root / 'data' / 'legacy.json'}:data",
+        "--add-data", f"{root / 'data' / 'projects.json'}:data",
+        "--distpath", str(root),
+        "--workpath", str(build_dir / "work"),
+        "--specpath", str(build_dir),
+        str(root / "app.py"),
+    ]
+    subprocess.run(command, cwd=root, check=True)
+
+
+if __name__ == "__main__":
+    main()

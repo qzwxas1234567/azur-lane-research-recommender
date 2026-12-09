@@ -5,13 +5,16 @@ from dataclasses import asdict
 from datetime import date
 import json
 from pathlib import Path
+import sys
 import tempfile
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import research as model
 
-PROFILE_DIR = model.ROOT / ".local"
+APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else model.ROOT
+APP_ICON = model.ROOT / "assets" / "app.png"
+PROFILE_DIR = APP_DIR / ".local"
 PROFILE = PROFILE_DIR / "profile.json"
 APP_NAME = "科研推薦器"
 
@@ -394,6 +397,7 @@ def main():
         print(result.filter_string or "目前沒有需要匯出的過濾器。")
         return
     root = tk.Tk()
+    root.iconphoto(True, tk.PhotoImage(file=APP_ICON))
     ResearchApp(root)
     root.mainloop()
 

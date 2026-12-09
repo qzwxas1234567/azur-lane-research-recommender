@@ -4,15 +4,24 @@
 
 ## 開啟程式
 
-需要 Python 3.10 以上與 Tkinter，無須安裝其他 Python 套件。首次使用可執行 `python -m tkinter` 確認 Tkinter 能開啟視窗。
+Windows 可直接雙擊 `科研推薦器.exe`。執行檔內含 Python、介面和科研資料。進度儲存在 EXE 同層的 `.local/profile.json`，與同一資料夾內的原始碼版本共用。移動 EXE 時，可把 `.local/profile.json` 一起複製到新位置的 `.local` 資料夾。
 
-在 Windows 雙擊「啟動.cmd」，也可以在專案資料夾執行以下指令。
+從原始碼執行需要 Python 3.10 以上與 Tkinter。Windows 可雙擊 `啟動.cmd`，或在專案資料夾執行以下指令。
 
     python app.py
 
 可用以下指令在終端機驗證目前設定並印出過濾器。
 
     python app.py --check
+
+## 重新打包 EXE
+
+在 Windows 的 Python 環境安裝 PyInstaller，然後在專案資料夾執行打包指令。完成後，專案根目錄會產生 `科研推薦器.exe`。
+
+    python -m pip install pyinstaller==6.22.3
+    python build_exe.py
+
+圖示原圖及 Windows 圖示檔位於 `assets/`。Git 追蹤原始碼、資源和打包腳本，產生的 EXE 保留在本機。
 
 ## 使用方式
 
