@@ -53,16 +53,30 @@ SHIP_COLUMNS = ("level", "blueprints", "goal")
 GEAR_COLUMNS = ("owned", "blueprints", "goal")
 
 
+def empty_profile():
+    return {"settings": asdict(model.Settings()), "deadline": date.today().isoformat(), "seasons": {}}
+
+
 def load_profile():
-    default = {"settings": asdict(model.Settings()), "seasons": {}}
+    default = empty_profile()
     if not PROFILE.exists():
         return default
     saved = model.load_json(PROFILE)
     default["settings"].update(saved.get("settings", {}))
-    default["seasons"].update(saved.get("seasons", {}))
-    legacy = {key: saved[key] for key in ("ships", "gear", "deadline") if key in saved}
+    old_seasons = saved.get("seasons", {})
+    default["seasons"].update({key: {field: value for field, value in progress.items() if field != "deadline"}
+                               for key, progress in old_seasons.items()})
+    legacy = {key: saved[key] for key in ("ships", "gear") if key in saved}
     if legacy:
         default["seasons"].setdefault("9", legacy)
+    if "deadline" in saved:
+        default["deadline"] = saved["deadline"]
+    else:
+        for season in ("9", *(key for key in reversed(old_seasons) if key != "9")):
+            previous = old_seasons.get(season, {}).get("deadline")
+            if previous:
+                default["deadline"] = previous
+                break
     return default
 
 
@@ -77,7 +91,7 @@ def season_progress(profile, season):
         progress["goal"] = model.ship_goals(rarity, season)[choice]
     if defaults["gear"] is not None:
         defaults["gear"].update(saved.get("gear") or {})
-    defaults["deadline"] = saved.get("deadline", defaults["deadline"])
+    defaults["deadline"] = profile["deadline"]
     return defaults
 
 
@@ -134,15 +148,125 @@ class HarborBackground(tk.Canvas):
         self.itemconfigure(self.image_id, image=self.photo)
 
 
-class SeasonPicker(ttk.Button):
-    def __init__(self, parent, season, on_select):
-        super().__init__(parent, style="Season.TButton", command=self.open, width=30)
-        self.season = season
+class Dropdown(ttk.Button):
+    def __init__(self, parent, variable, values, *, width, menu_width=0, on_select=None):
+        super().__init__(parent, style="Dropdown.TButton", command=self.open, width=width)
+        self.variable = variable
+        self.values = tuple(values)
+        self.menu_width = menu_width
         self.on_select = on_select
         self.popup = None
+        self.bindings = []
         self.font = tkfont.Font(self, family="Microsoft JhengHei UI", size=10)
-        self.configure(text=self.caption(season, 320) + "  ▾")
-        self.bind("<Configure>", lambda event: self.configure(text=self.caption(self.season, event.width - 35) + "  ▾"))
+        self.trace_id = variable.trace_add("write", self.refresh_caption)
+        self.bind("<Configure>", self.refresh_caption)
+        self.refresh_caption()
+
+    def caption(self, value, width):
+        return str(value)
+
+    def refresh_caption(self, *_):
+        width = self.winfo_width()
+        self.configure(text=self.caption(self.variable.get(), width - 28 if width > 1 else 320))
+
+    def open(self):
+        if self.popup:
+            self.close()
+            return
+        root = self.winfo_toplevel()
+        popup = self.popup = tk.Frame(root, background=EDGE, padx=1, pady=1)
+        width = min(max(self.menu_width, self.winfo_width()), root.winfo_width())
+        canvas = tk.Canvas(popup, highlightthickness=0, background=PAPER)
+        options = ttk.Frame(canvas)
+        window = canvas.create_window(0, 0, window=options, anchor="nw")
+        canvas.bind("<Configure>", lambda event: canvas.itemconfigure(window, width=event.width))
+        options.bind("<Configure>", lambda event: canvas.configure(scrollregion=canvas.bbox("all")))
+        buttons = []
+        selected_value = self.variable.get()
+        for value in self.values:
+            button = ttk.Button(options, text=self.caption(value, width - 44),
+                                style="SelectedDropdown.TButton" if value == selected_value else "DropdownItem.TButton",
+                                command=lambda choice=value: self.select(choice))
+            button.pack(fill="x", padx=3, pady=2)
+            buttons.append(button)
+        full_height = sum(button.winfo_reqheight() + 4 for button in buttons) + 2
+        height = min(full_height, 278, root.winfo_height())
+        if full_height > height:
+            scrollbar = ttk.Scrollbar(popup, orient="vertical", command=canvas.yview)
+            scrollbar.pack(side="right", fill="y")
+            canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        left = min(self.winfo_rootx() - root.winfo_rootx(), root.winfo_width() - width)
+        top = self.winfo_rooty() - root.winfo_rooty()
+        below = top + self.winfo_height()
+        popup.place(x=max(0, left), y=below if below + height <= root.winfo_height() else max(0, top - height),
+                    width=width, height=height)
+        popup.lift()
+        root.update_idletasks()
+        selected = buttons[self.values.index(selected_value)] if selected_value in self.values else buttons[0]
+        selected.focus_set()
+        canvas.yview_moveto(selected.winfo_y() / max(1, options.winfo_height()))
+
+        def move(step):
+            current = root.focus_get()
+            index = buttons.index(current) if current in buttons else buttons.index(selected)
+            candidate = buttons[max(0, min(len(buttons) - 1, index + step))]
+            candidate.focus_set()
+            if candidate.winfo_y() < canvas.canvasy(0):
+                canvas.yview_moveto(candidate.winfo_y() / options.winfo_height())
+            elif candidate.winfo_y() + candidate.winfo_height() > canvas.canvasy(canvas.winfo_height()):
+                canvas.yview_moveto((candidate.winfo_y() + candidate.winfo_height() - canvas.winfo_height())
+                                    / options.winfo_height())
+            return "break"
+
+        def choose_focused(_):
+            current = root.focus_get()
+            if current in buttons:
+                current.invoke()
+                return "break"
+
+        def scroll(event):
+            canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+            return "break"
+
+        for sequence, action in (("<Up>", lambda event: move(-1)), ("<Down>", lambda event: move(1)),
+                                 ("<Return>", choose_focused), ("<Escape>", lambda event: self.close()),
+                                 ("<MouseWheel>", scroll), ("<ButtonPress-1>", self.close_on_outside_click)):
+            self.bindings.append((sequence, root.bind(sequence, action, add="+")))
+
+    def close_on_outside_click(self, event):
+        if self.popup and event.widget is not self and not (
+                event.widget is self.popup or str(event.widget).startswith(f"{self.popup}.")):
+            self.close(restore_focus=False)
+
+    def close(self, *, restore_focus=True):
+        if self.popup:
+            root = self.winfo_toplevel()
+            for sequence, binding in self.bindings:
+                root.unbind(sequence, binding)
+            self.bindings.clear()
+            self.popup.destroy()
+            self.popup = None
+            if restore_focus:
+                self.focus_set()
+
+    def select(self, value):
+        self.close()
+        self.variable.set(value)
+        if self.on_select is not None:
+            self.on_select(value)
+
+    def destroy(self):
+        self.close(restore_focus=False)
+        self.variable.trace_remove("write", self.trace_id)
+        super().destroy()
+
+
+class SeasonPicker(Dropdown):
+    def __init__(self, parent, season, on_select):
+        variable = tk.IntVar(parent, value=season)
+        super().__init__(parent, variable, sorted(model.SEASONS, reverse=True), width=0,
+                         menu_width=405, on_select=on_select)
 
     def caption(self, season, width):
         names = [ship["name"] for ship in model.SEASONS[season]["ships"]]
@@ -154,82 +278,6 @@ class SeasonPicker(ttk.Button):
             self.font.measure(prefix + "、".join(names[:i]) + "、"),
             self.font.measure("　" + "、".join(names[i:]) + "）")))
         return prefix + "、".join(names[:middle]) + "、\n　" + "、".join(names[middle:]) + "）"
-
-    def open(self):
-        if self.popup:
-            self.close()
-            return
-        popup = self.popup = tk.Toplevel(self)
-        popup.overrideredirect(True)
-        popup.transient(self.winfo_toplevel())
-        popup.configure(background=EDGE, padx=1, pady=1)
-        width = max(405, self.winfo_width())
-        height = 278
-        left = min(self.winfo_rootx(), self.winfo_screenwidth() - width)
-        top = self.winfo_rooty() + self.winfo_height()
-        if top + height > self.winfo_screenheight():
-            top = self.winfo_rooty() - height
-        popup.geometry(f"{width}x{height}+{max(0, left)}+{max(0, top)}")
-        canvas = tk.Canvas(popup, highlightthickness=0, background=PAPER)
-        scrollbar = ttk.Scrollbar(popup, orient="vertical", command=canvas.yview)
-        scrollbar.pack(side="right", fill="y")
-        canvas.pack(side="left", fill="both", expand=True)
-        canvas.configure(yscrollcommand=scrollbar.set)
-        options = ttk.Frame(canvas)
-        window = canvas.create_window(0, 0, window=options, anchor="nw")
-        canvas.bind("<Configure>", lambda event: canvas.itemconfigure(window, width=event.width))
-        options.bind("<Configure>", lambda event: canvas.configure(scrollregion=canvas.bbox("all")))
-        buttons = []
-        ordered = sorted(model.SEASONS, reverse=True)
-        for season in ordered:
-            button = ttk.Button(options, text=self.caption(season, width - 44),
-                                style="SelectedSeason.TButton" if season == self.season else "Season.TButton",
-                                command=lambda value=season: self.select(value))
-            button.pack(fill="x", padx=3, pady=2)
-            buttons.append(button)
-
-        def move(step):
-            current = popup.focus_get()
-            index = buttons.index(current) if current in buttons else ordered.index(self.season)
-            candidate = buttons[max(0, min(len(buttons) - 1, index + step))]
-            candidate.focus_set()
-            if candidate.winfo_y() < canvas.canvasy(0):
-                canvas.yview_moveto(candidate.winfo_y() / options.winfo_height())
-            elif candidate.winfo_y() + candidate.winfo_height() > canvas.canvasy(canvas.winfo_height()):
-                canvas.yview_moveto((candidate.winfo_y() + candidate.winfo_height() - canvas.winfo_height())
-                                    / options.winfo_height())
-            return "break"
-
-        popup.bind("<Up>", lambda event: move(-1))
-        popup.bind("<Down>", lambda event: move(1))
-        popup.bind("<Return>", lambda event: popup.focus_get().invoke() if popup.focus_get() in buttons else None)
-        popup.bind("<Escape>", lambda event: self.close())
-        popup.bind("<MouseWheel>", lambda event: canvas.yview_scroll(-1 if event.delta > 0 else 1, "units"))
-        popup.bind("<ButtonPress-1>", self.close_on_outside_click)
-        popup.update_idletasks()
-        popup.grab_set()
-        selected = buttons[ordered.index(self.season)]
-        selected.focus_set()
-        canvas.yview_moveto(selected.winfo_y() / max(1, options.winfo_height()))
-
-    def close_on_outside_click(self, event):
-        popup = self.popup
-        if popup and not (0 <= event.x_root - popup.winfo_rootx() < popup.winfo_width()
-                          and 0 <= event.y_root - popup.winfo_rooty() < popup.winfo_height()):
-            self.close()
-
-    def close(self):
-        if self.popup:
-            self.popup.grab_release()
-            self.popup.destroy()
-            self.popup = None
-            self.focus_set()
-
-    def select(self, season):
-        self.close()
-        self.season = season
-        self.configure(text=self.caption(season, self.winfo_width() - 35) + "  ▾")
-        self.on_select(season)
 
 
 class ResearchApp:
@@ -279,7 +327,8 @@ class ResearchApp:
             self.profile = load_profile()
         except (OSError, ValueError, TypeError, AttributeError) as exc:
             messagebox.showwarning(APP_NAME, f"本機設定讀取失敗，暫以預設開啟。\n{exc}", parent=self.root)
-            self.profile = {"settings": asdict(model.Settings()), "seasons": {}}
+            self.profile = empty_profile()
+        self.deadline = tk.StringVar(value=self.profile["deadline"])
         self.fill_settings(self.profile["settings"])
         self.build_progress()
         self.compute(switch=False, save=False)
@@ -295,21 +344,23 @@ class ResearchApp:
         style.configure("Footer.TLabel", background=NAVY, foreground="#E3F2FF")
         style.configure("TLabelframe", background=PAPER, bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE)
         style.configure("TLabelframe.Label", background=PAPER, foreground=INK,
-                        font=("Microsoft JhengHei UI", 10, "bold"))
+                        font=("Microsoft JhengHei UI", 12, "bold"))
         style.configure("TLabel", background=PAPER, foreground=INK)
         style.configure("TSeparator", background=EDGE)
         style.configure("TCheckbutton", background=PAPER, foreground=INK)
         style.map("TCheckbutton", background=[("active", PAPER)])
-        for control in ("TEntry", "TCombobox"):
-            style.configure(control, foreground=INK, fieldbackground=WHITE,
-                            bordercolor=EDGE, lightcolor=WHITE, darkcolor=WHITE)
-            style.map(control, bordercolor=[("focus", BLUE)], fieldbackground=[("readonly", WHITE)])
+        style.configure("TEntry", foreground=INK, fieldbackground=WHITE,
+                        bordercolor=EDGE, lightcolor=WHITE, darkcolor=WHITE)
+        style.map("TEntry", bordercolor=[("focus", BLUE)])
         style.configure("TButton", background=ICE, foreground=INK, bordercolor=EDGE)
         style.map("TButton", background=[("pressed", EDGE), ("active", "#D3E8F9")])
-        style.configure("Season.TButton", anchor="w", justify="left", padding=(8, 4))
-        style.configure("SelectedSeason.TButton", anchor="w", justify="left", padding=(8, 4),
+        style.layout("Dropdown.TButton", style.layout("TMenubutton"))
+        style.configure("Dropdown.TButton", anchor="w", justify="left", padding=(4, 2), background=ICE,
+                        foreground=INK, bordercolor=EDGE)
+        style.configure("DropdownItem.TButton", anchor="w", justify="left", padding=(8, 4))
+        style.configure("SelectedDropdown.TButton", anchor="w", justify="left", padding=(8, 4),
                         background=BLUE, foreground=WHITE)
-        style.map("SelectedSeason.TButton", background=[("active", "#1A74B6")])
+        style.map("SelectedDropdown.TButton", background=[("active", "#1A74B6")])
         style.configure("Treeview", rowheight=26, background=WHITE, fieldbackground=WHITE,
                         bordercolor=EDGE, foreground=INK, font=("Microsoft JhengHei UI", 10))
         style.configure("Treeview.Heading", background=ICE, foreground=INK, bordercolor=EDGE,
@@ -374,8 +425,8 @@ class ResearchApp:
         i = switch_start + len(SWITCHES)
         self.fallback = tk.StringVar()
         ttk.Label(weights, text="ALAS 保底").grid(row=i, column=0, sticky="w", pady=(5, 0))
-        ttk.Combobox(weights, textvariable=self.fallback, state="readonly", values=list(FALLBACK),
-                     width=13).grid(row=i, column=1, sticky="w", padx=(8, 10), pady=(5, 0))
+        self.fallback_picker = Dropdown(weights, self.fallback, FALLBACK, width=13, menu_width=155)
+        self.fallback_picker.grid(row=i, column=1, sticky="w", padx=(8, 10), pady=(5, 0))
         ttk.Label(weights, text="清單都無法選時，可用最短或最省規則跨期選擇。", style="Help.TLabel",
                   wraplength=290, justify="left").grid(row=i, column=2, sticky="w", pady=(5, 0))
         ttk.Button(weights, text="還原權重預設", command=self.restore_weights).grid(
@@ -408,7 +459,6 @@ class ResearchApp:
                     row=row + 1, column=j, sticky="w", padx=2)
             self.gear_fields, self.gear_difference = self.progress_fields(progress, row + 2, GEAR_COLUMNS)
             row += 3
-        self.deadline = tk.StringVar()
         ttk.Label(progress, text="截止日期").grid(row=row, column=0, sticky="w", padx=3, pady=(10, 0))
         ttk.Entry(progress, textvariable=self.deadline, width=16).grid(
             row=row, column=1, columnspan=4, sticky="w", padx=3, pady=(10, 0))
@@ -421,13 +471,12 @@ class ResearchApp:
                   style="Help.TLabel", wraplength=365, justify="left").grid(
                       row=row + 2, column=0, columnspan=5, sticky="w", padx=3)
         if self.season in self.drafts:
-            ships, gear, deadline = self.drafts[self.season]
+            ships, gear = self.drafts[self.season]
             for sid, fields in self.ship_fields.items():
                 for name, variable in fields.items():
                     variable.set(ships[sid][name])
             for name, variable in self.gear_fields.items():
                 variable.set(gear[name])
-            self.deadline.set(deadline)
         else:
             self.fill_progress(season_progress(self.profile, self.season))
         for fields in (*self.ship_fields.values(), self.gear_fields):
@@ -440,7 +489,7 @@ class ResearchApp:
             return
         ships = {sid: {key: var.get() for key, var in fields.items()} for sid, fields in self.ship_fields.items()}
         gear = {key: var.get() for key, var in self.gear_fields.items()}
-        self.drafts[self.season] = ships, gear, self.deadline.get()
+        self.drafts[self.season] = ships, gear
         self.season = season
         self.build_progress()
         self.compute(switch=False, save=False)
@@ -451,7 +500,7 @@ class ResearchApp:
             var = tk.StringVar()
             result[name] = var
             if name == "goal" and goal_choices:
-                control = ttk.Combobox(pane, textvariable=var, values=goal_choices, state="readonly", width=6)
+                control = Dropdown(pane, var, goal_choices, width=5, menu_width=75)
             else:
                 control = ttk.Entry(pane, textvariable=var, width=7, justify="right")
             control.grid(row=row, column=i, sticky="w", padx=2, pady=4)
@@ -534,7 +583,6 @@ class ResearchApp:
                 var.set(value)
         for key, var in self.gear_fields.items():
             var.set(str(profile["gear"][key]))
-        self.deadline.set(profile["deadline"])
 
     def read_ship(self, ship):
         fields = self.ship_fields[ship["id"]]
@@ -573,7 +621,7 @@ class ResearchApp:
         try:
             deadline = date.fromisoformat(self.deadline.get().strip().replace("/", "-"))
         except ValueError as error:
-            raise ValueError("請輸入有效的截止日期，例如 2027-07-07。") from error
+            raise ValueError("請用 YYYY-MM-DD 格式輸入有效的截止日期。") from error
         return settings, ships, gear, deadline
 
     def compute(self, switch=True, *, save=True):
@@ -596,10 +644,10 @@ class ResearchApp:
         self.render(settings, deadline)
         if save:
             self.profile["settings"] = asdict(settings)
+            self.profile["deadline"] = deadline.isoformat()
             self.profile["seasons"][str(self.season)] = {
                 "ships": {sid: asdict(progress) for sid, progress in ships.items()},
                 "gear": asdict(gear) if gear is not None else None,
-                "deadline": deadline.isoformat(),
             }
             try:
                 write_profile(self.profile)

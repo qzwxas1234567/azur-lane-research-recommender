@@ -165,9 +165,9 @@ def default_profile(season=LATEST_SEASON):
     data = SEASONS[season]
     return {
         "settings": asdict(Settings()),
-        "ships": {s["id"]: asdict(ShipProgress(0, 0, ship_goals(s["rarity"], season)[FATE])) for s in data["ships"]},
+        "ships": {s["id"]: asdict(ShipProgress(1, 0, ship_goals(s["rarity"], season)[FATE])) for s in data["ships"]},
         "gear": asdict(GearProgress(0, 0, GEAR["default_goal"])) if data["gear"] else None,
-        "deadline": "2027-07-07",
+        "deadline": date.today().isoformat(),
     }
 
 
@@ -402,7 +402,7 @@ def simulate(settings, ships, equipment, deadline, today=None, *, season=LATEST_
     remaining = deficits(ships, equipment, season)
     completed_ships = {ship["id"] for ship in roster if remaining[ship["id"]] == 0}
     baselines = {ship["id"]: ship_goals(ship["rarity"], season)[FATE] for ship in roster}
-    baselines["gear"] = GEAR["default_goal"] * GEAR["per_item"]
+    baselines["gear"] = GEAR["score_reference"]
     factors = tuple(remaining[sid] / baseline if settings.use_deficits else 1.0
                     for sid, baseline in baselines.items()) + (1.0,)
     rows, rates, resources, attempts, reference, adjusted, refresh, failure, settled = priority(

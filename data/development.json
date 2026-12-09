@@ -80,6 +80,7 @@
   ],
   "rainbow_gear": {
     "per_item": 50,
-    "default_goal": 4
+    "default_goal": 1,
+    "score_reference": 200
   }
 }
