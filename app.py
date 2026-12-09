@@ -10,30 +10,42 @@ import tempfile
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from PIL import Image, ImageOps, ImageTk
+
 import research as model
 
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else model.ROOT
 APP_ICON = model.ROOT / "assets" / "app.png"
+BACKGROUND_IMAGE = model.ROOT / "assets" / "harbor.png"
 PROFILE_DIR = APP_DIR / ".local"
 PROFILE = PROFILE_DIR / "profile.json"
 APP_NAME = "科研推薦器"
+
+NAVY = "#0B2B46"
+INK = "#173951"
+MUTED = "#426079"
+PAPER = "#F4FAFF"
+ICE = "#E2F0FB"
+EDGE = "#B2CBE0"
+BLUE = "#1767A3"
+WHITE = "#FFFFFF"
 
 NUMERIC_FIELDS = (
     ("coins", "省物資傾向", "0 以上。越大，花費物資越多的項目扣分越重。"),
     ("cubes", "省魔方傾向", "0 以上。越大，花費魔方越多的項目扣分越重。"),
     ("mind", "缺心智傾向", "0 以上。越大，越重視心智單元的產出。"),
-    ("casual", "低頻上線傾向", "0～100。越大越偏向長項目，減少開科研的次數。"),
+    ("casual", "低頻上線傾向", "0～100。越大越偏向長項目，少開幾次科研。"),
     ("dr_to_pr", "彩船／金船藍圖比", "0 以上。1 張彩船值幾張金船，越大越偏向彩船。"),
     ("gear_to_dr", "彩裝／彩船圖紙比", "0 以上。1 張彩裝值幾張彩船，越大越偏向彩裝。"),
-    ("cutoff", "刷新前接受名次", "1 以上的整數。越大，刷新前願意接受的順位越多。"),
-    ("max_hours", "最長科研時數", "0 小時以上，0 為不限。正值越大，能納入越長的項目。"),
+    ("cutoff", "刷新前接受名次", "正整數。越大，刷新前可接受的項目越多。"),
+    ("max_hours", "最長科研時數", "從 0 小時起，0 為不限。正值越大，可納入越長的項目。"),
 )
 SWITCHES = (
     ("allow_coins", "允許消耗物資", "取消勾選就排除須支付物資的項目。"),
     ("allow_cubes", "允許消耗魔方", "取消勾選就排除須消耗魔方的項目。"),
     ("allow_parts", "允許消耗強化部件", "取消勾選就排除須交付強化部件的項目。"),
     ("allow_scrap", "允許拆解裝備", "取消勾選就排除須拆解裝備的試驗品募集。"),
-    ("use_deficits", "依剩餘目標調整順位", "勾選後依各船及彩裝的剩餘比例加權。越接近達標，該圖紙給分越低。"),
+    ("use_deficits", "依剩餘目標調整順位", "按剩餘圖紙比例加權。越接近達標，該圖紙給分越低。"),
 )
 FALLBACK = {"只選第 9 期": "", "最短（可跨期）": "shortest", "最省（可跨期）": "cheapest"}
 SHIP_COLUMNS = ("level", "blueprints", "goal")
@@ -83,28 +95,53 @@ def decimal(value, label):
         raise ValueError(f"「{label}」請填數字。") from error
 
 
+class HarborBackground(tk.Canvas):
+    def __init__(self, parent, artwork, *, header=False):
+        super().__init__(parent, background=NAVY, highlightthickness=0, borderwidth=0,
+                         height=84 if header else 1)
+        self.artwork = artwork
+        self.header = header
+        self.photo = None
+        self.image_id = self.create_image(0, 0, anchor="nw")
+        self.bind("<Configure>", self.resize)
+
+    def resize(self, event):
+        size = (event.width, event.height)
+        image = ImageOps.fit(self.artwork, size, Image.Resampling.LANCZOS,
+                             centering=(0.5, 0.49 if self.header else 0.61))
+        if self.header:
+            width = min(event.width, 620)
+            shade = Image.new("RGB", (width, event.height), NAVY)
+            ramp = Image.frombytes("L", (256, 1), bytes(min(238, 2 * n) for n in range(255, -1, -1)))
+            image.paste(shade, (0, 0), ramp.resize(shade.size, Image.Resampling.BILINEAR))
+        self.photo = ImageTk.PhotoImage(image, master=self)
+        self.itemconfigure(self.image_id, image=self.photo)
+
+
 class ResearchApp:
     def __init__(self, root):
         self.root = root
         self.root.title(APP_NAME)
-        self.root.geometry("1220x810")
-        self.root.minsize(1060, 760)
+        self.root.geometry("1220x840")
+        self.root.minsize(1060, 770)
         self.result = None
         self.status = tk.StringVar(value="")
         self.filter_summary = tk.StringVar(value="")
         self.forecast_summary = tk.StringVar(value="")
 
         self.configure_style()
-        top = tk.Frame(root, bg="#203B52", padx=20, pady=12)
+        with Image.open(BACKGROUND_IMAGE) as original:
+            artwork = original.convert("RGB")
+        top = HarborBackground(root, artwork, header=True)
         top.pack(fill="x")
-        tk.Label(top, text="第 9 期科研推薦器", bg="#203B52", fg="white",
-                 font=("Microsoft JhengHei UI", 19, "bold")).pack(anchor="w")
-        tk.Label(top, text="輸入進度與偏好，產生 ALAS 自訂科研過濾器",
-                 bg="#203B52", fg="#D8E8F3", font=("Microsoft JhengHei UI", 10)).pack(anchor="w")
+        top.create_text(25, 12, text="第 9 期科研推薦器", anchor="nw", fill=WHITE,
+                        font=("Microsoft JhengHei UI", 19, "bold"))
+        top.create_text(26, 51, text="輸入進度與偏好，產生 ALAS 自訂科研過濾器", anchor="nw", fill="#E3F2FF",
+                        font=("Microsoft JhengHei UI", 10))
 
-        footer = ttk.Frame(root, padding=(16, 0, 16, 10))
+        footer = ttk.Frame(root, padding=(16, 0, 16, 10), style="Footer.TFrame")
         footer.pack(side="bottom", fill="x")
-        ttk.Label(footer, textvariable=self.status).pack(fill="x", pady=(0, 5))
+        ttk.Label(footer, textvariable=self.status, style="Footer.TLabel").pack(fill="x", pady=(0, 5))
         self.compute_button = ttk.Button(footer, text="產生推薦", style="Accent.TButton", command=self.compute)
         self.compute_button.pack(fill="x")
 
@@ -113,6 +150,8 @@ class ResearchApp:
         self.inputs = ttk.Frame(self.notebook, padding=14)
         self.ranking = ttk.Frame(self.notebook, padding=14)
         self.forecast = ttk.Frame(self.notebook, padding=14)
+        for page in (self.inputs, self.ranking, self.forecast):
+            HarborBackground(page, artwork).place(relwidth=1, relheight=1, bordermode="ignore")
         self.notebook.add(self.inputs, text="設定與進度")
         self.notebook.add(self.ranking, text="優先級與過濾器")
         self.notebook.add(self.forecast, text="達標預估")
@@ -132,16 +171,39 @@ class ResearchApp:
         style = ttk.Style(self.root)
         if "clam" in style.theme_names():
             style.theme_use("clam")
+        self.root.configure(background=NAVY)
         self.root.option_add("*Font", ("Microsoft JhengHei UI", 10))
-        style.configure("Treeview", rowheight=26, background="#FFFFFF", fieldbackground="#FFFFFF",
-                        foreground="#203447", font=("Microsoft JhengHei UI", 10))
-        style.configure("Treeview.Heading", font=("Microsoft JhengHei UI", 10, "bold"))
-        style.configure("Accent.TButton", background="#245A82", foreground="white", padding=(18, 12),
+        style.configure("TFrame", background=PAPER)
+        style.configure("Footer.TFrame", background=NAVY)
+        style.configure("Footer.TLabel", background=NAVY, foreground="#E3F2FF")
+        style.configure("TLabelframe", background=PAPER, bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE)
+        style.configure("TLabelframe.Label", background=PAPER, foreground=INK,
+                        font=("Microsoft JhengHei UI", 10, "bold"))
+        style.configure("TLabel", background=PAPER, foreground=INK)
+        style.configure("TSeparator", background=EDGE)
+        style.configure("TCheckbutton", background=PAPER, foreground=INK)
+        style.map("TCheckbutton", background=[("active", PAPER)])
+        for control in ("TEntry", "TCombobox"):
+            style.configure(control, foreground=INK, fieldbackground=WHITE,
+                            bordercolor=EDGE, lightcolor=WHITE, darkcolor=WHITE)
+            style.map(control, bordercolor=[("focus", BLUE)], fieldbackground=[("readonly", WHITE)])
+        style.configure("TButton", background=ICE, foreground=INK, bordercolor=EDGE)
+        style.map("TButton", background=[("pressed", EDGE), ("active", "#D3E8F9")])
+        style.configure("Treeview", rowheight=26, background=WHITE, fieldbackground=WHITE,
+                        bordercolor=EDGE, foreground=INK, font=("Microsoft JhengHei UI", 10))
+        style.configure("Treeview.Heading", background=ICE, foreground=INK, bordercolor=EDGE,
+                        font=("Microsoft JhengHei UI", 10, "bold"))
+        style.map("Treeview", background=[("selected", BLUE)], foreground=[("selected", WHITE)])
+        style.configure("Accent.TButton", background=BLUE, foreground=WHITE, padding=(18, 12),
+                        bordercolor="#4D9AD0", lightcolor=BLUE, darkcolor=BLUE,
                         font=("Microsoft JhengHei UI", 12, "bold"))
-        style.map("Accent.TButton", background=[("active", "#306F9D"), ("pressed", "#183E5E")])
-        style.configure("Section.TLabel", font=("Microsoft JhengHei UI", 11, "bold"), foreground="#203B52")
-        style.configure("Help.TLabel", font=("Microsoft JhengHei UI", 9), foreground="#435865")
-        style.configure("TNotebook.Tab", padding=(16, 7))
+        style.map("Accent.TButton", background=[("pressed", "#104E80"), ("active", "#1A74B6")])
+        style.configure("Section.TLabel", font=("Microsoft JhengHei UI", 11, "bold"), foreground=INK)
+        style.configure("Help.TLabel", font=("Microsoft JhengHei UI", 9), foreground=MUTED)
+        style.configure("TNotebook", background=NAVY, bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE)
+        style.configure("TNotebook.Tab", bordercolor=EDGE, padding=(16, 7))
+        style.map("TNotebook.Tab", background=[("selected", PAPER), ("active", ICE), ("!selected", "#D0E4F5")],
+                  foreground=[("selected", "#125782"), ("!selected", INK)])
         if "vista" in style.theme_names():
             indicator = "Settings.Checkbutton.indicator"
             if indicator not in style.element_names():
@@ -161,7 +223,7 @@ class ResearchApp:
         weights = ttk.LabelFrame(self.inputs, text="科研權重與限制", padding=8)
         weights.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
         progress = ttk.LabelFrame(self.inputs, text="目前進度與目標", padding=11)
-        progress.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
+        progress.grid(row=0, column=1, sticky="new", padx=(10, 0))
         weights.columnconfigure(2, weight=1)
         self.numbers = {}
         for row, (key, label, help_text) in enumerate(NUMERIC_FIELDS):
@@ -235,40 +297,45 @@ class ResearchApp:
         table.configure(yscrollcommand=y.set)
         table.pack(side="left", fill="both", expand=True)
         y.pack(side="right", fill="y")
-        table.tag_configure("alt", background="#EDF3F7")
+        table.tag_configure("alt", background="#EDF6FD")
         table.tag_configure("late", foreground="#9F3927")
         return frame, table
 
     def build_ranking(self):
+        panel = ttk.Frame(self.ranking, padding=10)
+        panel.pack(fill="both", expand=True)
         spec = [("rank","順位",48),("project","科研項目",157),("filter","ALAS 條件",184),
                 ("hours","時數",50),("coins","物資",62),("cube","魔方",42),("part","部件",48),
                 ("score","分數",90),("stage","刷新策略",122)]
-        frame, self.table = self.create_table(self.ranking, spec, 10)
+        frame, self.table = self.create_table(panel, spec, 10)
         frame.pack(fill="both", expand=True)
-        table_toolbar = ttk.Frame(self.ranking)
+        table_toolbar = ttk.Frame(panel)
         table_toolbar.pack(fill="x", pady=(6, 8))
         ttk.Label(table_toolbar, textvariable=self.filter_summary).pack(side="left")
         ttk.Button(table_toolbar, text="匯出優先級 CSV", command=self.save_csv).pack(side="right")
-        info = ttk.Frame(self.ranking)
+        info = ttk.Frame(panel)
         info.pack(fill="x")
         ttk.Label(info, text="自訂科研過濾器", style="Section.TLabel").pack(side="left")
         ttk.Button(info, text="複製", command=self.copy_filter).pack(side="right", padx=(8, 0))
         ttk.Button(info, text="儲存純文字", command=self.save_filter).pack(side="right")
-        self.filter_text = tk.Text(self.ranking, height=6, wrap="word", padx=8, pady=6,
-                                   fg="#203447", font=("Consolas", 10))
+        self.filter_text = tk.Text(panel, height=6, wrap="word", padx=8, pady=6,
+                                   background=WHITE, foreground=INK, highlightbackground=EDGE,
+                                   highlightthickness=1, borderwidth=0, font=("Consolas", 10))
         self.filter_text.pack(fill="x", pady=(6, 6))
-        ttk.Label(self.ranking, text="貼到 ALAS 的「自訂科研過濾器」。若有資源限制，ALAS 的物資、魔方與部件開關也要一致。",
-                  wraplength=980).pack(anchor="w")
+        ttk.Label(panel, text="貼到 ALAS 的「自訂科研過濾器」。若有資源限制，ALAS 的物資、魔方與部件開關也要一致。",
+                  style="Help.TLabel", wraplength=930).pack(anchor="w")
 
     def build_forecast(self):
+        panel = ttk.Frame(self.forecast, padding=10)
+        panel.pack(fill="x")
         cols = [("name","艦船／裝備",250),("remaining","還缺圖紙",90),("rate","估計日均",100),
                 ("target","截止日前需要日均",137),("date","估計達標日",119),("status","截止日判定",104)]
-        f, self.forecast_table = self.create_table(self.forecast, cols, 7)
+        f, self.forecast_table = self.create_table(panel, cols, 7)
         f.pack(fill="x")
-        ttk.Label(self.forecast, textvariable=self.forecast_summary, justify="left",
+        ttk.Label(panel, textvariable=self.forecast_summary, justify="left",
                   wraplength=940).pack(anchor="w", pady=14)
-        ttk.Label(self.forecast, text="刷新與掉落採用舊期近似分布，定向項目的實際出現率會隨艦船進度改變。",
-                  wraplength=950).pack(anchor="w")
+        ttk.Label(panel, text="刷新與掉落採用舊期近似分布，定向項目的實際出現率會隨艦船進度改變。",
+                  style="Help.TLabel", wraplength=950).pack(anchor="w")
 
     def restore_weights(self):
         self.fill_settings(asdict(model.Settings()))

@@ -6,8 +6,9 @@
 
 Windows 可直接雙擊 `科研推薦器.exe`。執行檔內含 Python、介面和科研資料。進度儲存在 EXE 同層的 `.local/profile.json`，與同一資料夾內的原始碼版本共用。移動 EXE 時，可把 `.local/profile.json` 一起複製到新位置的 `.local` 資料夾。
 
-從原始碼執行需要 Python 3.10 以上與 Tkinter。Windows 可雙擊 `啟動.cmd`，或在專案資料夾執行以下指令。
+從原始碼執行需要 Python 3.10 以上、Tkinter 與 Pillow。先在專案資料夾安裝依賴。安裝完成後，Windows 可雙擊 `啟動.cmd` 或執行 `python app.py`。
 
+    python -m pip install -r requirements.txt
     python app.py
 
 可用以下指令在終端機驗證目前設定並印出過濾器。
@@ -16,12 +17,13 @@ Windows 可直接雙擊 `科研推薦器.exe`。執行檔內含 Python、介面�
 
 ## 重新打包 EXE
 
-在 Windows 的 Python 環境安裝 PyInstaller，然後在專案資料夾執行打包指令。完成後，專案根目錄會產生 `科研推薦器.exe`。
+在 Windows 的 Python 環境安裝依賴與 PyInstaller，然後在專案資料夾執行打包指令。完成後，專案根目錄會產生 `科研推薦器.exe`。
 
+    python -m pip install -r requirements.txt
     python -m pip install pyinstaller==6.22.3
     python build_exe.py
 
-圖示原圖及 Windows 圖示檔位於 `assets/`。Git 追蹤原始碼、資源和打包腳本，產生的 EXE 保留在本機。
+圖示和港景背景位於 `assets/`。Git 追蹤原始碼、資源和打包腳本，EXE 成品可在 GitHub Releases 下載。
 
 ## 使用方式
 
