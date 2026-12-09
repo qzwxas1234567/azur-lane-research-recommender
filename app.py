@@ -16,15 +16,21 @@ PROFILE = PROFILE_DIR / "profile.json"
 APP_NAME = "科研推薦器"
 
 NUMERIC_FIELDS = (
-    ("coins", "省物資傾向 E5"), ("cubes", "省魔方傾向 E6"), ("mind", "缺心智傾向 E7"),
-    ("casual", "低頻上線傾向 E8"), ("dr_to_pr", "彩船／金船圖紙 E9"),
-    ("gear_to_dr", "彩裝／彩船圖紙 E10"), ("cutoff", "刷新前接受名次 E11"),
-    ("max_hours", "最長時數（0 為不限）"),
+    ("coins", "省物資傾向", "0 以上。越大，花費物資越多的項目扣分越重。"),
+    ("cubes", "省魔方傾向", "0 以上。越大，花費魔方越多的項目扣分越重。"),
+    ("mind", "缺心智傾向", "0 以上。越大，越重視心智單元的產出。"),
+    ("casual", "低頻上線傾向", "0～100。越大越偏向長項目，減少開科研的次數。"),
+    ("dr_to_pr", "彩船／金船藍圖比", "0 以上。1 張彩船值幾張金船，越大越偏向彩船。"),
+    ("gear_to_dr", "彩裝／彩船圖紙比", "0 以上。1 張彩裝值幾張彩船，越大越偏向彩裝。"),
+    ("cutoff", "刷新前接受名次", "1 以上的整數。越大，刷新前願意接受的順位越多。"),
+    ("max_hours", "最長科研時數", "0 小時以上，0 為不限。正值越大，能納入越長的項目。"),
 )
 SWITCHES = (
-    ("allow_coins", "允許物資"), ("allow_cubes", "允許魔方"),
-    ("allow_parts", "允許強化部件"), ("allow_scrap", "允許拆解裝備"),
-    ("use_deficits", "依剩餘目標調整順位"),
+    ("allow_coins", "允許消耗物資", "取消勾選就排除須支付物資的項目。"),
+    ("allow_cubes", "允許消耗魔方", "取消勾選就排除須消耗魔方的項目。"),
+    ("allow_parts", "允許消耗強化部件", "取消勾選就排除須交付強化部件的項目。"),
+    ("allow_scrap", "允許拆解裝備", "取消勾選就排除須拆解裝備的試驗品募集。"),
+    ("use_deficits", "依剩餘目標調整順位", "勾選後依各船及彩裝的剩餘比例加權。越接近達標，該圖紙給分越低。"),
 )
 FALLBACK = {"只選第 9 期": "", "最短（可跨期）": "shortest", "最省（可跨期）": "cheapest"}
 SHIP_COLUMNS = ("level", "blueprints", "goal")
@@ -78,8 +84,8 @@ class ResearchApp:
     def __init__(self, root):
         self.root = root
         self.root.title(APP_NAME)
-        self.root.geometry("1090x770")
-        self.root.minsize(960, 710)
+        self.root.geometry("1220x780")
+        self.root.minsize(1060, 710)
         self.result = None
         self.status = tk.StringVar(value="")
         self.filter_summary = tk.StringVar(value="")
@@ -130,33 +136,44 @@ class ResearchApp:
         style.configure("Accent.TButton", background="#245A82", foreground="white", padding=(18, 7))
         style.map("Accent.TButton", background=[("active", "#306F9D"), ("pressed", "#183E5E")])
         style.configure("Section.TLabel", font=("Microsoft JhengHei UI", 11, "bold"), foreground="#203B52")
+        style.configure("Help.TLabel", font=("Microsoft JhengHei UI", 9), foreground="#435865")
         style.configure("TNotebook.Tab", padding=(16, 7))
 
     def build_inputs(self):
-        self.inputs.columnconfigure((0, 1), weight=1, uniform="panels")
-        weights = ttk.LabelFrame(self.inputs, text="科研權重與限制", padding=11)
+        self.inputs.columnconfigure(0, weight=2)
+        self.inputs.columnconfigure(1, weight=1)
+        weights = ttk.LabelFrame(self.inputs, text="科研權重與限制", padding=8)
         weights.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
         progress = ttk.LabelFrame(self.inputs, text="目前進度與目標", padding=11)
         progress.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
-        weights.columnconfigure(0, weight=1)
+        weights.columnconfigure(2, weight=1)
         self.numbers = {}
-        for row, (key, label) in enumerate(NUMERIC_FIELDS):
+        for row, (key, label, help_text) in enumerate(NUMERIC_FIELDS):
             var = tk.StringVar()
             self.numbers[key] = var
-            ttk.Label(weights, text=label).grid(row=row, column=0, sticky="w", pady=3)
-            ttk.Entry(weights, textvariable=var, width=17).grid(row=row, column=1, sticky="e", pady=3)
+            ttk.Label(weights, text=label).grid(row=row, column=0, sticky="w", pady=2)
+            ttk.Entry(weights, textvariable=var, width=13).grid(row=row, column=1, sticky="w", padx=(8, 10), pady=2)
+            ttk.Label(weights, text=help_text, style="Help.TLabel", wraplength=290, justify="left").grid(
+                row=row, column=2, sticky="w", pady=2)
+        switch_start = len(NUMERIC_FIELDS) + 1
+        ttk.Separator(weights).grid(row=switch_start - 1, column=0, columnspan=3, sticky="ew", pady=5)
         self.switches = {}
-        for i, (key, label) in enumerate(SWITCHES, len(NUMERIC_FIELDS)):
+        for row, (key, label, help_text) in enumerate(SWITCHES, switch_start):
             var = tk.BooleanVar()
             self.switches[key] = var
-            ttk.Checkbutton(weights, text=label, variable=var).grid(row=i, column=0, columnspan=2, sticky="w")
-        i = len(NUMERIC_FIELDS) + len(SWITCHES)
+            ttk.Checkbutton(weights, text=label, variable=var).grid(
+                row=row, column=0, columnspan=2, sticky="w", pady=1)
+            ttk.Label(weights, text=help_text, style="Help.TLabel", wraplength=290, justify="left").grid(
+                row=row, column=2, sticky="w", pady=1)
+        i = switch_start + len(SWITCHES)
         self.fallback = tk.StringVar()
-        ttk.Label(weights, text="ALAS 保底").grid(row=i, column=0, sticky="w", pady=(8, 0))
+        ttk.Label(weights, text="ALAS 保底").grid(row=i, column=0, sticky="w", pady=(5, 0))
         ttk.Combobox(weights, textvariable=self.fallback, state="readonly", values=list(FALLBACK),
-                     width=17).grid(row=i, column=1, pady=(8, 0))
+                     width=13).grid(row=i, column=1, sticky="w", padx=(8, 10), pady=(5, 0))
+        ttk.Label(weights, text="清單都無法選時，可用最短或最省規則跨期選擇。", style="Help.TLabel",
+                  wraplength=290, justify="left").grid(row=i, column=2, sticky="w", pady=(5, 0))
         ttk.Button(weights, text="還原權重預設", command=self.restore_weights).grid(
-            row=i + 1, column=0, columnspan=2, sticky="w", pady=(8, 0))
+            row=i + 1, column=0, columnspan=2, sticky="w", pady=(5, 0))
 
         progress.columnconfigure(0, weight=1)
         for j, label in enumerate(("科研艦", "開發等級", "持有藍圖", "目標張數")):
@@ -178,8 +195,9 @@ class ResearchApp:
                   "藍圖可加上本級已投入的進度，每 10 點折算 1 張。\n"
                   "裝備目標包含已持有的裝備。", wraplength=455, justify="left").grid(
                       row=10, column=0, columnspan=4, sticky="w", padx=3, pady=12)
-        ttk.Label(self.inputs, text="項目、消耗與語法依第 9 期 ALAS。刷新機率與掉落日均沿用 Excel 的第 5 期參數。",
-                  wraplength=950).grid(row=1, column=0, columnspan=2, sticky="w", pady=(12, 0))
+        ttk.Label(progress, text="項目與消耗依第 9 期 ALAS。刷新機率和日均沿用 Excel 的第 5 期參數。",
+                  style="Help.TLabel", wraplength=365, justify="left").grid(
+                      row=11, column=0, columnspan=4, sticky="w", padx=3)
 
     def progress_fields(self, pane, row, keys):
         result = {}
@@ -241,10 +259,10 @@ class ResearchApp:
         self.status.set("已帶入預設。按「產生推薦」套用。")
 
     def fill_settings(self, settings):
-        for key, _ in NUMERIC_FIELDS:
+        for key, _, _ in NUMERIC_FIELDS:
             value = settings[key]
             self.numbers[key].set(str(value).removesuffix(".0").upper())
-        for key, _ in SWITCHES:
+        for key, _, _ in SWITCHES:
             self.switches[key].set(settings[key])
         self.fallback.set(next((k for k, v in FALLBACK.items() if v == settings["fallback"]), "只選第 9 期"))
 
@@ -258,8 +276,8 @@ class ResearchApp:
         self.deadline.set(profile["deadline"])
 
     def read(self):
-        settings_values = {key: (whole if key=="cutoff" else decimal)(self.numbers[key].get(), label)
-                           for key, label in NUMERIC_FIELDS}
+        settings_values = {key: (whole if key == "cutoff" else decimal)(self.numbers[key].get(), label)
+                           for key, label, _ in NUMERIC_FIELDS}
         settings_values.update({key: var.get() for key, var in self.switches.items()})
         settings_values["fallback"] = FALLBACK[self.fallback.get()]
         settings = model.Settings(**settings_values)
