@@ -469,8 +469,9 @@ class ResultTable(ttk.Frame):
     def set_palette(self, palette):
         for tree in (self.main, self.metric):
             tree.tag_configure("stripe", background=palette["surface"])
-        for tag, color in (("positive", "positive"), ("negative", "negative"), ("muted", "muted"), ("cyan", "value")):
-            self.metric.tag_configure(tag, foreground=palette[color])
+        for tag in ("positive", "on_time", "negative", "muted"):
+            self.metric.tag_configure(tag, foreground=palette[tag])
+        self.metric.tag_configure("cyan", foreground=palette["value"])
 
     def make_tree(self, specs, rows, *, takefocus=True):
         tree = ttk.Treeview(self, columns=[key for key, _, _ in specs], show="headings", height=rows,
@@ -673,8 +674,8 @@ class ResearchApp:
         style.configure("Table.TFrame", background=edge)
         style.configure("Card.TFrame", background=layer, borderwidth=1, relief="solid", bordercolor=edge,
                         lightcolor=edge, darkcolor=edge)
-        style.configure("Footer.TFrame", background=chrome)
-        style.configure("Footer.TLabel", background=chrome, foreground=p["footer_text"])
+        style.configure("Footer.TFrame", background=p["footer_bg"])
+        style.configure("Footer.TLabel", background=p["footer_bg"], foreground=p["footer_text"])
         style.configure("TLabel", background=panel, foreground=text, font=(UI_FONT, 10))
         style.configure("PanelTitle.TLabel", font=(UI_FONT, 13, "bold"))
         style.configure("Rainbow.TLabel", foreground=p["rarity_rainbow"])
@@ -1113,7 +1114,7 @@ class ResearchApp:
         for i, entry in enumerate(r.estimates):
             state = ("已達標" if entry.remaining == 0 else "無法估算" if entry.finish is None
                      else "期限內" if entry.finish <= deadline else "預估逾期")
-            tone = "positive" if state in ("已達標", "期限內") else "negative" if state == "預估逾期" else "muted"
+            tone = {"已達標": "positive", "期限內": "on_time", "預估逾期": "negative"}.get(state, "muted")
             self.forecast_table.add((entry.name, entry.remaining, f"{entry.daily:.3f}",
                                      f"{entry.needed_daily:.3f}" if entry.needed_daily is not None else "—",
                                      entry.finish.isoformat() if entry.finish is not None else "—"),
