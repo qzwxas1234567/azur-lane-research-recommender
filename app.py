@@ -546,7 +546,7 @@ class ResearchApp:
         self.heading = self.header.create_text(25, 12, text=APP_NAME, anchor="nw", fill=self.palette["text"],
                                                font=(UI_FONT, 19, "bold"))
         self.subtitle = self.header.create_text(26, 51, text="輸入進度與偏好，產生 ALAS 自訂科研過濾器",
-                                                anchor="nw", fill=self.palette["muted"], font=(UI_FONT, 10))
+                                                anchor="nw", fill=self.palette["subtitle"], font=(UI_FONT, 10))
         self.theme_button = HelpTip(self.header, "", self.toggle_theme, text="", width=0, style="Theme.TButton")
         self.theme_button.place(relx=1, x=-24, y=42, anchor="e")
         self.theme_button.bind("<Button-3>", self.restore_system_theme)
@@ -648,7 +648,7 @@ class ResearchApp:
             for backdrop in (self.header, *self.backdrops.values()):
                 backdrop.set_theme(palette, self.harbor_artwork[mode])
             self.header.itemconfigure(self.heading, fill=palette["text"])
-            self.header.itemconfigure(self.subtitle, fill=palette["muted"])
+            self.header.itemconfigure(self.subtitle, fill=palette["subtitle"])
             self.color_filter()
             self.recolor_children(self.root)
         self.update_theme_button()
@@ -674,9 +674,11 @@ class ResearchApp:
         style.configure("Card.TFrame", background=layer, borderwidth=1, relief="solid", bordercolor=edge,
                         lightcolor=edge, darkcolor=edge)
         style.configure("Footer.TFrame", background=chrome)
-        style.configure("Footer.TLabel", background=chrome, foreground=muted)
+        style.configure("Footer.TLabel", background=chrome, foreground=p["footer_text"])
         style.configure("TLabel", background=panel, foreground=text, font=(UI_FONT, 10))
         style.configure("PanelTitle.TLabel", font=(UI_FONT, 13, "bold"))
+        style.configure("Rainbow.TLabel", foreground=p["rarity_rainbow"])
+        style.configure("Gold.TLabel", foreground=p["rarity_gold"])
         style.configure("TSeparator", background=edge, bordercolor=edge, lightcolor=edge, darkcolor=edge)
         style.configure("TCheckbutton", background=panel, foreground=text)
         style.map("TCheckbutton", background=[("active", panel)])
@@ -774,7 +776,7 @@ class ResearchApp:
         icon = Image.new("RGBA", (80, 80))
         draw = ImageDraw.Draw(icon)
         draw.ellipse((2, 2, 77, 77), fill=p["field_hover" if hovered else "field"],
-                     outline=p["marker" if hovered else "field_border"], width=2)
+                     outline=p["marker" if hovered else "switch_border"], width=2)
         if self.active_theme == "light":
             color = p["value"]
             draw.ellipse((31, 31, 49, 49), outline=color, width=3)
@@ -848,9 +850,14 @@ class ResearchApp:
         self.ship_fields = {}
         self.ship_differences = {}
         for r, ship in enumerate(data["ships"], 1):
-            ttk.Label(progress, text=ship["name"] + ("（彩）" if ship["rarity"] == "dr" else "（金）"),
-                      wraplength=128).grid(
-                row=r, column=0, sticky="w", pady=3, padx=2)
+            name_cell = ttk.Frame(progress)
+            name_cell.grid(row=r, column=0, sticky="w", pady=3, padx=2)
+            rainbow = ship["rarity"] == "dr"
+            rarity = ttk.Label(name_cell, text="（彩）" if rainbow else "（金）",
+                               style="Rainbow.TLabel" if rainbow else "Gold.TLabel")
+            ttk.Label(name_cell, text=ship["name"], wraplength=128 - rarity.winfo_reqwidth(),
+                      justify="left").pack(side="left", anchor="s")
+            rarity.pack(side="left", anchor="s")
             choices = tuple(model.ship_goals(ship["rarity"], self.season))
             self.ship_fields[ship["id"]], self.ship_differences[ship["id"]] = self.progress_fields(
                 progress, r, SHIP_COLUMNS, goal_choices=choices)
