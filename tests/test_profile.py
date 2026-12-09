@@ -13,7 +13,7 @@ class ProfileTests(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         folder = Path(temporary.name)
-        for attribute, value in (("PROFILE_DIR", folder), ("PROFILE", folder / "profile.json")):
+        for attribute, value in (("PROFILE", folder / "profile.json"), ("APPEARANCE", folder / "appearance.json")):
             change = patch.object(app, attribute, value)
             change.start()
             self.addCleanup(change.stop)
@@ -56,3 +56,14 @@ class ProfileTests(unittest.TestCase):
         profile = app.load_profile()
         self.assertEqual(profile["deadline"], "2027-07-07")
         self.assertEqual(app.season_progress(profile, 9)["ships"]["duncan"]["blueprints"], 50)
+
+    def test_appearance_preference_is_independent_of_research_progress(self):
+        self.assertEqual(app.load_appearance(), "system")
+        app.PROFILE.write_text("{", encoding="utf-8")
+        app.write_local_json(app.APPEARANCE, "dark")
+        self.assertEqual(app.load_appearance(), "dark")
+        app.write_local_json(app.APPEARANCE, "system")
+        self.assertEqual(app.load_appearance(), "system")
+        app.write_local_json(app.APPEARANCE, ["unrecognized"])
+        self.assertEqual(app.load_appearance(), "system")
+        self.assertEqual(app.PROFILE.read_text(encoding="utf-8"), "{")

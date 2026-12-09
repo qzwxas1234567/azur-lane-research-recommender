@@ -4,6 +4,7 @@ import argparse
 from dataclasses import asdict
 from datetime import date
 import json
+from math import cos, pi, sin
 from pathlib import Path
 import sys
 import tempfile
@@ -13,6 +14,7 @@ import tkinter.font as tkfont
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
+from appearance import THEMES, get_system_theme
 import research as model
 
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else model.ROOT
@@ -20,27 +22,9 @@ APP_ICON = model.ROOT / "assets" / "app.png"
 BACKGROUND_IMAGE = model.ROOT / "assets" / "harbor.png"
 PROFILE_DIR = APP_DIR / ".local"
 PROFILE = PROFILE_DIR / "profile.json"
+APPEARANCE = PROFILE_DIR / "appearance.json"
 APP_NAME = "科研推薦器"
 
-NAVY = "#091629"
-PANEL = "#101F35"
-FIELD = "#0A192D"
-LAYER = "#172B47"
-EDGE = "#2C5282"
-BLUE = "#1667C4"
-WHITE = "#F1F7FF"
-MUTED = "#ADC3DB"
-CYAN = "#70E2F2"
-AMBER = "#F9C77C"
-POSITIVE = "#80E5B6"
-NEGATIVE = "#FFA68D"
-SEASON_FIELD = "#162B49"
-SEASON_EDGE = "#3B76A8"
-SEASON_POPUP_EDGE = "#386FA4"
-SEASON_SELECTED = "#1E4E79"
-SEASON_HOVER = "#25639A"
-SEASON_MARK = "#38BDF8"
-SEASON_NAMES = "#94B4D4"
 UI_FONT = "Microsoft JhengHei UI"
 FORECAST_CARDS = ("整體達標日", "每日科研", "每日物資", "每日魔方", "每日部件")
 
@@ -108,20 +92,32 @@ def season_progress(profile, season):
     return defaults
 
 
-def write_profile(profile):
-    PROFILE_DIR.mkdir(exist_ok=True)
+def write_local_json(path, value):
+    path.parent.mkdir(exist_ok=True)
     stage = None
     try:
         with tempfile.NamedTemporaryFile(
-            "w", dir=PROFILE_DIR, prefix="profile-", suffix=".tmp", encoding="utf-8", delete=False
+            "w", dir=path.parent, prefix=f"{path.stem}-", suffix=".tmp", encoding="utf-8", delete=False
         ) as handle:
             stage = Path(handle.name)
-            json.dump(profile, handle, ensure_ascii=False, indent=2)
+            json.dump(value, handle, ensure_ascii=False, indent=2)
             handle.write("\n")
-        stage.replace(PROFILE)
+        stage.replace(path)
     finally:
         if stage is not None:
             stage.unlink(missing_ok=True)
+
+
+def write_profile(profile):
+    write_local_json(PROFILE, profile)
+
+
+def load_appearance():
+    try:
+        mode = model.load_json(APPEARANCE)
+    except (OSError, ValueError):
+        return "system"
+    return mode if mode in ("light", "dark") else "system"
 
 
 def whole(value, label):
@@ -139,60 +135,75 @@ def decimal(value, label):
 
 
 class HarborBackground(tk.Canvas):
-    def __init__(self, parent, artwork, *, header=False):
-        super().__init__(parent, background=NAVY, highlightthickness=0, borderwidth=0,
+    def __init__(self, parent, artwork, palette, *, header=False):
+        super().__init__(parent, background=palette["chrome"], highlightthickness=0, borderwidth=0,
                          height=84 if header else 1)
         self.artwork = artwork
         self.header = header
+        self.palette = palette
+        self.fitted = None
         self.rendered = artwork
         self.photo = None
         self.image_id = self.create_image(0, 0, anchor="nw")
         self.bind("<Configure>", self.resize)
 
     def resize(self, event):
-        size = (event.width, event.height)
-        image = ImageOps.fit(self.artwork, size, Image.Resampling.LANCZOS,
-                             centering=(0.5, 0.49 if self.header else 0.61))
-        if self.header:
-            width = min(event.width, 620)
-            shade = Image.new("RGB", (width, event.height), NAVY)
-            ramp = Image.frombytes("L", (256, 1), bytes(min(238, 2 * n) for n in range(255, -1, -1)))
-            image.paste(shade, (0, 0), ramp.resize(shade.size, Image.Resampling.BILINEAR))
-        else:
-            image = Image.blend(image, Image.new("RGB", size, NAVY), 0.13)
-        self.rendered = image
-        self.photo = ImageTk.PhotoImage(image, master=self)
+        self.fitted = ImageOps.fit(self.artwork, (event.width, event.height), Image.Resampling.LANCZOS,
+                                   centering=(0.5, 0.49 if self.header else 0.61))
+        self.redraw()
+
+    def set_palette(self, palette):
+        self.palette = palette
+        self.configure(background=palette["chrome"])
+        if self.fitted is not None:
+            self.redraw()
+
+    def redraw(self):
+        color = self.palette["header" if self.header else "chrome"]
+        opacity = 0.85 if self.header else self.palette["harbor_tint"]
+        shade = Image.new("RGB", self.fitted.size, color)
+        self.rendered = Image.blend(self.fitted, shade, opacity)
+        self.photo = ImageTk.PhotoImage(self.rendered, master=self)
         self.itemconfigure(self.image_id, image=self.photo)
 
 
 class GlassPanel(tk.Frame):
     def __init__(self, parent, backdrop, *, padding=12):
-        super().__init__(parent, background=PANEL, padx=padding, pady=padding,
-                         highlightthickness=1, highlightbackground=EDGE)
+        palette = backdrop.palette
+        super().__init__(parent, background=palette["panel"], padx=padding, pady=padding,
+                         highlightthickness=1, highlightbackground=palette["border"])
         self.backdrop = backdrop
-        self.surface = tk.Canvas(self, background=PANEL, highlightthickness=0, borderwidth=0, takefocus=False)
+        self.surface = tk.Canvas(self, background=palette["panel"], highlightthickness=0, borderwidth=0,
+                                 takefocus=False)
         self.surface.place(relwidth=1, relheight=1, bordermode="inside")
         self.image_id = self.surface.create_image(0, 0, anchor="nw")
         self.photo = None
         self.surface.bind("<Configure>", self.refresh)
         backdrop.bind("<Configure>", self.refresh, add="+")
 
-    def refresh(self, _):
+    def set_palette(self, palette):
+        self.configure(background=palette["panel"], highlightbackground=palette["border"])
+        self.surface.configure(background=palette["panel"])
+        self.refresh()
+
+    def refresh(self, _=None):
         width, height = self.surface.winfo_width(), self.surface.winfo_height()
         if width <= 1 or height <= 1:
             return
         x = self.surface.winfo_rootx() - self.backdrop.winfo_rootx()
         y = self.surface.winfo_rooty() - self.backdrop.winfo_rooty()
         crop = self.backdrop.rendered.crop((x, y, x + width, y + height))
-        tinted = Image.blend(crop, Image.new("RGB", (width, height), PANEL), 0.88)
+        palette = self.backdrop.palette
+        tinted = Image.blend(crop, Image.new("RGB", (width, height), palette["panel"]), palette["panel_opacity"])
         self.photo = ImageTk.PhotoImage(tinted, master=self.surface)
         self.surface.itemconfigure(self.image_id, image=self.photo)
 
 
 class HelpTip(ttk.Button):
-    def __init__(self, parent, text):
-        super().__init__(parent, text="?", width=2, style="Help.TButton", command=self.show)
-        self.description = text
+    def __init__(self, parent, description, command=None, **options):
+        options = {"text": "?", "width": 2, "style": "Help.TButton"} | options
+        super().__init__(parent, command=command or self.show, **options)
+        self.description = description
         self.pending = None
         self.tip = None
         self.bind("<Enter>", lambda event: self.schedule())
@@ -207,9 +218,7 @@ class HelpTip(ttk.Button):
     def show(self):
         self.hide()
         root = self.winfo_toplevel()
-        self.tip = tk.Label(root, text=self.description, background=FIELD, foreground=WHITE,
-                            highlightthickness=1, highlightbackground=EDGE, wraplength=270,
-                            padx=10, pady=7, justify="left", font=(UI_FONT, 10))
+        self.tip = ttk.Label(root, text=self.description, style="Tooltip.TLabel", wraplength=285, justify="left")
         self.tip.update_idletasks()
         x = self.winfo_rootx() - root.winfo_rootx()
         y = self.winfo_rooty() - root.winfo_rooty() + self.winfo_height() + 4
@@ -232,15 +241,16 @@ class HelpTip(ttk.Button):
 class Dropdown(ttk.Button):
     trigger_style = "Dropdown.TButton"
     scrollbar_style = "Vertical.TScrollbar"
-    menu_border = EDGE
+    menu_border = "border"
     option_padding = (3, 2)
 
-    def __init__(self, parent, variable, values, *, width, menu_width=0, on_select=None):
+    def __init__(self, parent, variable, values, palette, *, width, menu_width=0, on_select=None):
         super().__init__(parent, style=self.trigger_style, command=self.open, width=width)
         self.variable = variable
         self.values = tuple(values)
         self.menu_width = menu_width
         self.on_select = on_select
+        self.palette = palette
         self.popup = None
         self.bindings = []
         self.font = tkfont.Font(self, family="Microsoft JhengHei UI", size=10)
@@ -265,10 +275,10 @@ class Dropdown(ttk.Button):
             self.close()
             return
         root = self.winfo_toplevel()
-        popup = self.popup = tk.Frame(root, background=self.menu_border, padx=1, pady=1,
+        popup = self.popup = tk.Frame(root, background=self.palette[self.menu_border], padx=1, pady=1,
                                       borderwidth=0, highlightthickness=0)
         width = min(max(self.menu_width, self.winfo_width()), root.winfo_width())
-        canvas = tk.Canvas(popup, highlightthickness=0, background=PANEL)
+        canvas = tk.Canvas(popup, highlightthickness=0, background=self.palette["panel"])
         options = ttk.Frame(canvas)
         window = canvas.create_window(0, 0, window=options, anchor="nw")
         canvas.bind("<Configure>", lambda event: canvas.itemconfigure(window, width=event.width))
@@ -347,6 +357,10 @@ class Dropdown(ttk.Button):
         if self.on_select is not None:
             self.on_select(value)
 
+    def set_palette(self, palette):
+        self.close(restore_focus=False)
+        self.palette = palette
+
     def destroy(self):
         self.close(restore_focus=False)
         self.variable.trace_remove("write", self.trace_id)
@@ -356,12 +370,12 @@ class Dropdown(ttk.Button):
 class SeasonPicker(Dropdown):
     trigger_style = "Season.Dropdown.TButton"
     scrollbar_style = "Season.Vertical.TScrollbar"
-    menu_border = SEASON_POPUP_EDGE
+    menu_border = "menu_border"
     option_padding = (0, 0)
 
-    def __init__(self, parent, season, on_select):
+    def __init__(self, parent, season, on_select, palette):
         variable = tk.IntVar(parent, value=season)
-        super().__init__(parent, variable, sorted(model.SEASONS, reverse=True), width=0,
+        super().__init__(parent, variable, sorted(model.SEASONS, reverse=True), palette, width=0,
                          menu_width=405, on_select=on_select)
 
     def caption(self, season, width):
@@ -376,9 +390,10 @@ class SeasonPicker(Dropdown):
         return prefix + "、".join(names[:middle]) + "、\n　" + "、".join(names[middle:]) + "）"
 
     def make_option(self, parent, value, width, selected):
-        row = tk.Canvas(parent, background=PANEL, highlightthickness=0, borderwidth=0,
+        palette = self.palette
+        row = tk.Canvas(parent, background=palette["panel"], highlightthickness=0, borderwidth=0,
                         width=1, takefocus=False, cursor="hand2")
-        title = row.create_text(12, 6, text=f"第 {value} 期", fill="#FFFFFF", font=(UI_FONT, 10, "bold"),
+        title = row.create_text(12, 6, text=f"第 {value} 期", fill=palette["text"], font=(UI_FONT, 10, "bold"),
                                 anchor="nw")
         names_x = row.bbox(title)[2] + 8
         names = [ship["name"] for ship in model.SEASONS[value]["ships"]]
@@ -389,19 +404,19 @@ class SeasonPicker(Dropdown):
                 lines.append(part)
             else:
                 lines[-1] += part
-        caption = row.create_text(names_x, 6, text="\n".join(lines), fill=SEASON_NAMES, font=self.font,
+        caption = row.create_text(names_x, 6, text="\n".join(lines), fill=palette["muted"], font=self.font,
                                   anchor="nw", justify="left")
         height = max(row.bbox(title)[3], row.bbox(caption)[3]) + 6
         row.configure(height=height)
         if selected:
-            row.create_rectangle(0, 5, 3, height - 5, fill=SEASON_MARK, width=0)
+            row.create_rectangle(0, 5, 3, height - 5, fill=palette["marker"], width=0)
 
         hovered = False
-        base_color = SEASON_SELECTED if selected else PANEL
+        base_color = palette["menu_selected" if selected else "panel"]
 
         def paint(*_):
             active = hovered or row.focus_get() is row
-            row.configure(background=SEASON_HOVER if active and not selected else base_color)
+            row.configure(background=palette["menu_hover"] if active and not selected else base_color)
 
         def point(inside):
             nonlocal hovered
@@ -424,7 +439,7 @@ class SeasonPicker(Dropdown):
 
 
 class ResultTable(ttk.Frame):
-    def __init__(self, parent, columns, metric, *, rows, scrolling=False):
+    def __init__(self, parent, columns, metric, palette, *, rows, scrolling=False):
         super().__init__(parent, style="Table.TFrame")
         self.main = self.make_tree(columns, rows)
         self.metric = self.make_tree((metric,), rows, takefocus=False)
@@ -440,8 +455,13 @@ class ResultTable(ttk.Frame):
         self.main.bind("<<TreeviewSelect>>", self.sync_selection)
         self.metric.bind("<Button-1>", self.select_metric)
         self.metric.bind("<MouseWheel>", self.scroll_metric)
-        for name, color in (("positive", POSITIVE), ("negative", NEGATIVE), ("muted", MUTED), ("cyan", CYAN)):
-            self.metric.tag_configure(name, foreground=color)
+        self.set_palette(palette)
+
+    def set_palette(self, palette):
+        for tree in (self.main, self.metric):
+            tree.tag_configure("stripe", background=palette["surface"])
+        for tag, color in (("positive", "positive"), ("negative", "negative"), ("muted", "muted"), ("cyan", "value")):
+            self.metric.tag_configure(tag, foreground=palette[color])
 
     def make_tree(self, specs, rows, *, takefocus=True):
         tree = ttk.Treeview(self, columns=[key for key, _, _ in specs], show="headings", height=rows,
@@ -450,7 +470,6 @@ class ResultTable(ttk.Frame):
             tree.heading(key, text=label, anchor="w" if key in ("name", "project", "filter", "stage", "status") else "center")
             tree.column(key, width=width, minwidth=min(width, 56), stretch=key in ("project", "filter", "name"),
                         anchor="w" if key in ("project", "filter", "name", "stage", "status") else "e")
-        tree.tag_configure("stripe", background=LAYER)
         return tree
 
     def sync_scroll(self, first, last):
@@ -501,16 +520,30 @@ class ResearchApp:
         self.status = tk.StringVar(value="")
         self.filter_summary = tk.StringVar(value="")
         self.forecast_summary = tk.StringVar(value="")
-
-        self.configure_style()
+        self.theme_preference = load_appearance()
+        self.active_theme = get_system_theme() if self.theme_preference == "system" else self.theme_preference
+        self.palette = THEMES[self.active_theme]
+        self.style = ttk.Style(root)
+        self.base_theme = "clam" if "clam" in self.style.theme_names() else self.style.theme_use()
+        self.theme_images = {}
+        self.use_theme_style()
         with Image.open(BACKGROUND_IMAGE) as original:
             artwork = original.convert("RGB")
-        top = HarborBackground(root, artwork, header=True)
-        top.pack(fill="x")
-        top.create_text(25, 12, text="科研推薦器", anchor="nw", fill=WHITE,
-                        font=("Microsoft JhengHei UI", 19, "bold"))
-        top.create_text(26, 51, text="輸入進度與偏好，產生 ALAS 自訂科研過濾器", anchor="nw", fill="#E3F2FF",
-                        font=("Microsoft JhengHei UI", 10))
+        self.header = HarborBackground(root, artwork, self.palette, header=True)
+        self.header.pack(fill="x")
+        self.heading = self.header.create_text(25, 12, text=APP_NAME, anchor="nw", fill=self.palette["text"],
+                                               font=(UI_FONT, 19, "bold"))
+        self.subtitle = self.header.create_text(26, 51, text="輸入進度與偏好，產生 ALAS 自訂科研過濾器",
+                                                anchor="nw", fill=self.palette["muted"], font=(UI_FONT, 10))
+        self.theme_button = HelpTip(self.header, "", self.toggle_theme, text="", width=0, style="Theme.TButton")
+        self.theme_button.place(relx=1, x=-24, y=42, anchor="e")
+        self.theme_button.bind("<Button-3>", self.restore_system_theme)
+        self.theme_button.bind("<Return>", self.toggle_theme)
+        self.theme_button.bind("<Shift-F10>", self.restore_system_theme)
+        if sys.platform == "darwin":
+            self.theme_button.bind("<Button-2>", self.restore_system_theme)
+        self.update_theme_button()
+        self.header.bind("<Configure>", self.update_theme_icon, add="+")
 
         footer = ttk.Frame(root, padding=(18, 4, 18, 11), style="Footer.TFrame")
         footer.pack(side="bottom", fill="x")
@@ -525,7 +558,7 @@ class ResearchApp:
         self.forecast = ttk.Frame(self.notebook, padding=14)
         self.backdrops = {}
         for page in (self.inputs, self.ranking, self.forecast):
-            backdrop = self.backdrops[page] = HarborBackground(page, artwork)
+            backdrop = self.backdrops[page] = HarborBackground(page, artwork, self.palette)
             backdrop.place(relwidth=1, relheight=1, bordermode="ignore")
         self.notebook.add(self.inputs, text="設定與進度")
         self.notebook.add(self.ranking, text="優先級與過濾器")
@@ -543,56 +576,154 @@ class ResearchApp:
         self.fill_settings(self.profile["settings"])
         self.build_progress()
         self.compute(switch=False, save=False)
+        root.bind("<FocusIn>", self.sync_system_theme, add="+")
+
+    def use_theme_style(self):
+        theme = f"harbor-{self.active_theme}"
+        if self.active_theme not in self.theme_images:
+            self.style.theme_create(theme, parent=self.base_theme)
+            self.style.theme_use(theme)
+            self.configure_style()
+        else:
+            self.style.theme_use(theme)
+        self.root.configure(background=self.palette["chrome"])
+
+    def update_theme_button(self):
+        name = "淺色" if self.active_theme == "light" else "深色"
+        current = f"跟隨系統・{name}" if self.theme_preference == "system" else name
+        self.theme_button.hide()
+        self.update_theme_icon()
+        self.theme_button.description = f"切換淺色／深色（目前：{current}）\n按右鍵恢復跟隨系統。"
+
+    def update_theme_icon(self, _=None):
+        background = self.header.rendered
+        x = background.width - 24 - 40
+        tile = background.crop((x, 22, x + 40, 62)).convert("RGBA")
+        icons = self.theme_images[self.active_theme]["toggle"]
+        normal, active = [ImageTk.PhotoImage(Image.alpha_composite(tile, icon), master=self.root) for icon in icons]
+        self.theme_button_photos = (normal, active)
+        self.theme_button.configure(image=(normal, "active", active, "focus", active))
+
+    def toggle_theme(self, _=None):
+        self.set_theme_preference("dark" if self.active_theme == "light" else "light")
+        return "break"
+
+    def restore_system_theme(self, _=None):
+        self.set_theme_preference("system")
+        return "break"
+
+    def set_theme_preference(self, preference):
+        changed = preference != self.theme_preference
+        self.theme_preference = preference
+        self.apply_theme(get_system_theme() if preference == "system" else preference)
+        if changed:
+            try:
+                write_local_json(APPEARANCE, preference)
+            except OSError:
+                self.status.set("已切換外觀。本機外觀偏好未能儲存。")
+
+    def sync_system_theme(self, event):
+        if event.widget is self.root and self.theme_preference == "system":
+            mode = get_system_theme()
+            if mode != self.active_theme:
+                self.apply_theme(mode)
+
+    def apply_theme(self, mode):
+        if mode != self.active_theme:
+            self.active_theme = mode
+            palette = self.palette = THEMES[mode]
+            self.use_theme_style()
+            for backdrop in (self.header, *self.backdrops.values()):
+                backdrop.set_palette(palette)
+            self.header.itemconfigure(self.heading, fill=palette["text"])
+            self.header.itemconfigure(self.subtitle, fill=palette["muted"])
+            self.color_filter()
+            self.recolor_children(self.root)
+        self.update_theme_button()
+
+    def recolor_children(self, parent):
+        for widget in parent.winfo_children():
+            if not widget.winfo_exists():
+                continue
+            if isinstance(widget, (Dropdown, GlassPanel, ResultTable)):
+                widget.set_palette(self.palette)
+            self.recolor_children(widget)
 
     def configure_style(self):
-        style = ttk.Style(self.root)
-        if "clam" in style.theme_names():
-            style.theme_use("clam")
-        self.root.configure(background=NAVY)
+        style = self.style
+        p = self.palette
+        panel, chrome, edge, layer = (p[key] for key in ("panel", "chrome", "border", "surface"))
+        text, muted, value = (p[key] for key in ("text", "muted", "value"))
+        field, field_border = p["field"], p["field_border"]
+        accent, on_accent = p["accent"], p["on_accent"]
         style.configure(".", font=(UI_FONT, 10))
-        style.configure("TFrame", background=PANEL)
-        style.configure("Table.TFrame", background=EDGE)
-        style.configure("Card.TFrame", background=LAYER, borderwidth=1, relief="solid", bordercolor=EDGE,
-                        lightcolor=EDGE, darkcolor=EDGE)
-        style.configure("Footer.TFrame", background=NAVY)
-        style.configure("Footer.TLabel", background=NAVY, foreground=MUTED)
-        style.configure("TLabel", background=PANEL, foreground=WHITE, font=(UI_FONT, 10))
-        style.configure("PanelTitle.TLabel", font=(UI_FONT, 13, "bold"), foreground=WHITE)
-        style.configure("TSeparator", background=EDGE)
-        style.configure("TCheckbutton", background=PANEL, foreground=WHITE)
-        style.map("TCheckbutton", background=[("active", PANEL)])
-        style.configure("TEntry", foreground=CYAN, fieldbackground=FIELD, insertcolor=WHITE,
-                        bordercolor=EDGE, lightcolor=FIELD, darkcolor=FIELD, selectbackground=BLUE,
-                        selectforeground=WHITE, padding=(4, 2), font=(UI_FONT, 10))
-        style.map("TEntry", bordercolor=[("focus", CYAN)])
-        style.configure("TButton", background=LAYER, foreground=WHITE, bordercolor=EDGE,
-                        lightcolor=EDGE, darkcolor=EDGE, focuscolor=CYAN, relief="solid", padding=(9, 4),
+        style.configure("TFrame", background=panel)
+        style.configure("Table.TFrame", background=edge)
+        style.configure("Card.TFrame", background=layer, borderwidth=1, relief="solid", bordercolor=edge,
+                        lightcolor=edge, darkcolor=edge)
+        style.configure("Footer.TFrame", background=chrome)
+        style.configure("Footer.TLabel", background=chrome, foreground=muted)
+        style.configure("TLabel", background=panel, foreground=text, font=(UI_FONT, 10))
+        style.configure("PanelTitle.TLabel", font=(UI_FONT, 13, "bold"))
+        style.configure("TSeparator", background=edge, bordercolor=edge, lightcolor=edge, darkcolor=edge)
+        style.configure("TCheckbutton", background=panel, foreground=text)
+        style.map("TCheckbutton", background=[("active", panel)])
+        style.configure("TEntry", foreground=value, fieldbackground=field, insertcolor=text,
+                        bordercolor=field_border, lightcolor=field, darkcolor=field, selectbackground=accent,
+                        selectforeground=on_accent, padding=(4, 2), font=(UI_FONT, 10))
+        style.map("TEntry", bordercolor=[("focus", p["marker"])])
+        style.configure("TButton", background=layer, foreground=text, bordercolor=edge,
+                        lightcolor=edge, darkcolor=edge, focuscolor=p["marker"], relief="solid", padding=(9, 4),
                         borderwidth=1, font=(UI_FONT, 10))
-        style.map("TButton", background=[("pressed", "#203D62"), ("active", "#1D3658")])
+        style.map("TButton", background=[("pressed", p["menu_selected"]), ("active", p["menu_hover"])])
         style.layout("Dropdown.TButton", style.layout("TMenubutton"))
-        style.configure("Dropdown.TButton", anchor="w", justify="left", padding=(5, 2), background=FIELD,
-                        foreground=WHITE, arrowcolor=CYAN, bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE)
-        style.configure("Season.Dropdown.TButton", padding=(9, 4), background=SEASON_FIELD,
-                        bordercolor=SEASON_EDGE, lightcolor=SEASON_EDGE, darkcolor=SEASON_EDGE)
-        style.map("Season.Dropdown.TButton", background=[("pressed", SEASON_SELECTED), ("active", "#1C395C")],
-                  bordercolor=[("focus", SEASON_MARK)])
+        style.configure("Dropdown.TButton", anchor="w", justify="left", padding=(5, 2), background=field,
+                        foreground=text, arrowcolor=value, bordercolor=field_border,
+                        lightcolor=field_border, darkcolor=field_border)
+        style.map("Dropdown.TButton", background=[("pressed", p["menu_selected"]), ("active", p["field_hover"])])
+        style.configure("Season.Dropdown.TButton", padding=(9, 4))
+        style.map("Season.Dropdown.TButton", bordercolor=[("focus", p["marker"])])
         style.configure("DropdownItem.TButton", anchor="w", justify="left", padding=(8, 4))
         style.configure("SelectedDropdown.TButton", anchor="w", justify="left", padding=(8, 4),
-                        background=BLUE, foreground=WHITE)
-        style.map("SelectedDropdown.TButton", background=[("active", "#1D76D7")])
-        style.configure("Treeview", rowheight=29, background=PANEL, fieldbackground=PANEL,
-                        bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE, foreground=WHITE, font=(UI_FONT, 10))
-        style.configure("Treeview.Heading", background="#1C3555", foreground=WHITE, bordercolor=EDGE,
-                        lightcolor=EDGE, darkcolor=EDGE, relief="flat", font=(UI_FONT, 10, "bold"))
-        style.map("Treeview.Heading", background=[("active", "#244267")])
-        style.map("Treeview", background=[("selected", "#244D77")], foreground=[("selected", WHITE)])
-        style.configure("Vertical.TScrollbar", background=EDGE, troughcolor=FIELD,
-                        bordercolor=FIELD, lightcolor=EDGE, darkcolor=EDGE, arrowcolor=WHITE, relief="flat")
-        self.season_scroll_images = [
-            ImageTk.PhotoImage(Image.new("RGB", size, color), master=self.root)
-            for size, color in (((9, 1), "#0F2038"), ((9, 18), "#2C5584"), ((9, 18), "#437AB8"))
+                        background=p["menu_selected"], foreground=text)
+        style.map("SelectedDropdown.TButton", background=[("active", p["menu_hover"])])
+        style.configure("Treeview", rowheight=29, background=panel, fieldbackground=panel,
+                        bordercolor=edge, lightcolor=edge, darkcolor=edge, foreground=text, font=(UI_FONT, 10))
+        style.configure("Treeview.Heading", background=p["heading"], foreground=text, bordercolor=edge,
+                        lightcolor=edge, darkcolor=edge, relief="flat", font=(UI_FONT, 10, "bold"))
+        style.map("Treeview.Heading", background=[("active", p["heading_hover"])])
+        style.map("Treeview", background=[("selected", p["menu_selected"])], foreground=[("selected", text)])
+        style.configure("Vertical.TScrollbar", background=p["scroll_thumb"], troughcolor=p["scroll_track"],
+                        bordercolor=edge, lightcolor=edge, darkcolor=edge, arrowcolor=text, relief="flat")
+        for button, size, padding in (("Accent.TButton", 12, (16, 8)), ("Copy.TButton", 10, (12, 4))):
+            style.configure(button, background=accent, foreground=on_accent, padding=padding,
+                            bordercolor=p["accent_border"], lightcolor=accent, darkcolor=accent,
+                            font=(UI_FONT, size, "bold"))
+            style.map(button, background=[("pressed", p["accent_pressed"]), ("active", p["accent_hover"])])
+        style.configure("Section.TLabel", font=(UI_FONT, 11, "bold"))
+        style.configure("Help.TLabel", font=(UI_FONT, 9), foreground=muted)
+        style.configure("Help.TButton", font=(UI_FONT, 9, "bold"), foreground=value, padding=(1, 0),
+                        background=panel, bordercolor=edge)
+        style.configure("Tooltip.TLabel", background=field, foreground=text, padding=(10, 7),
+                        relief="solid", borderwidth=1, bordercolor=field_border)
+        style.configure("Difference.TLabel", font=(UI_FONT, 10, "bold"), foreground=value)
+        style.configure("CardCaption.TLabel", font=(UI_FONT, 9), background=layer, foreground=muted)
+        style.configure("CardValue.TLabel", font=(UI_FONT, 16, "bold"), background=layer, foreground=value)
+        style.configure("DateValue.TLabel", font=(UI_FONT, 16, "bold"), background=layer, foreground=p["date"])
+        style.configure("TNotebook", background=chrome, bordercolor=edge, lightcolor=edge, darkcolor=edge)
+        style.configure("TNotebook.Tab", bordercolor=edge, lightcolor=edge, darkcolor=edge,
+                        padding=(20, 9), relief="flat", font=(UI_FONT, 10, "bold"))
+        style.map("TNotebook.Tab", background=[("selected", accent), ("active", layer), ("!selected", p["tab"])],
+                  foreground=[("selected", on_accent), ("!selected", p["tab_text"])],
+                  padding=[("selected", (20, 9)), ("!selected", (20, 9))],
+                  lightcolor=[("selected", accent), ("!selected", edge)])
+
+        images = self.theme_images[self.active_theme] = {}
+        images["scrollbar"] = [
+            ImageTk.PhotoImage(Image.new("RGB", size, p[color]), master=self.root)
+            for size, color in (((9, 1), "scroll_track"), ((9, 18), "scroll_thumb"), ((9, 18), "scroll_hover"))
         ]
-        track, thumb, hover_thumb = self.season_scroll_images
+        track, thumb, hover_thumb = images["scrollbar"]
         style.element_create("Season.Scrollbar.trough", "image", track, sticky="nswe")
         style.element_create("Season.Scrollbar.thumb", "image", thumb, ("pressed", hover_thumb),
                              ("active", hover_thumb), sticky="nswe")
@@ -601,38 +732,18 @@ class ResearchApp:
                 ("Season.Scrollbar.thumb", {"sticky": "nswe", "expand": "1"}),
             ]}),
         ])
-        for button, size, padding in (("Accent.TButton", 12, (16, 8)), ("Copy.TButton", 10, (12, 4))):
-            style.configure(button, background=BLUE, foreground=WHITE, padding=padding,
-                            bordercolor="#4F93DD", lightcolor=BLUE, darkcolor=BLUE,
-                            font=(UI_FONT, size, "bold"))
-            style.map(button, background=[("pressed", "#124C95"), ("active", "#1D74D2")])
-        style.configure("Section.TLabel", font=(UI_FONT, 11, "bold"), foreground=WHITE)
-        style.configure("Help.TLabel", font=(UI_FONT, 9), foreground=MUTED)
-        style.configure("Help.TButton", font=(UI_FONT, 9, "bold"), foreground=CYAN, padding=(1, 0),
-                        background=PANEL, bordercolor=EDGE)
-        style.configure("Difference.TLabel", font=(UI_FONT, 10, "bold"), foreground=CYAN)
-        style.configure("CardCaption.TLabel", font=(UI_FONT, 9), background=LAYER, foreground=MUTED)
-        style.configure("CardValue.TLabel", font=(UI_FONT, 16, "bold"), background=LAYER, foreground=CYAN)
-        style.configure("DateValue.TLabel", font=(UI_FONT, 16, "bold"), background=LAYER, foreground=AMBER)
-        style.configure("TNotebook", background=NAVY, bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE)
-        style.configure("TNotebook.Tab", bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE,
-                        padding=(20, 9), relief="flat", font=(UI_FONT, 10, "bold"))
-        style.map("TNotebook.Tab", background=[("selected", BLUE), ("active", LAYER), ("!selected", NAVY)],
-                  foreground=[("selected", WHITE), ("!selected", MUTED)],
-                  padding=[("selected", (20, 9)), ("!selected", (20, 9))],
-                  lightcolor=[("selected", BLUE), ("!selected", EDGE)])
 
-        self.checkmark_images = []
+        checkmarks = images["checkmarks"] = []
         for selected in (False, True):
             mark = Image.new("RGBA", (19, 18))
             draw = ImageDraw.Draw(mark)
-            draw.rounded_rectangle((0, 2, 14, 16), radius=3, fill=BLUE if selected else FIELD,
-                                   outline=CYAN if selected else EDGE)
+            draw.rounded_rectangle((0, 2, 14, 16), radius=3, fill=accent if selected else field,
+                                   outline=p["marker"] if selected else field_border)
             if selected:
-                draw.line(((3, 9), (6, 12), (11, 6)), fill=WHITE, width=2, joint="curve")
-            self.checkmark_images.append(ImageTk.PhotoImage(mark, master=self.root))
+                draw.line(((3, 9), (6, 12), (11, 6)), fill=on_accent, width=2, joint="curve")
+            checkmarks.append(ImageTk.PhotoImage(mark, master=self.root))
         indicator = "Harbor.Checkbutton.indicator"
-        style.element_create(indicator, "image", self.checkmark_images[0], ("selected", self.checkmark_images[1]))
+        style.element_create(indicator, "image", checkmarks[0], ("selected", checkmarks[1]))
         style.layout("Settings.TCheckbutton", [
             ("Checkbutton.padding", {"sticky": "nswe", "children": [
                 (indicator, {"side": "left"}),
@@ -641,6 +752,31 @@ class ResearchApp:
                 ]}),
             ]}),
         ])
+
+        images["toggle"] = [self.draw_theme_icon(hovered) for hovered in (False, True)]
+        style.layout("Theme.TButton", [("Button.label", {"sticky": "nswe"})])
+        style.configure("Theme.TButton", background=p["header"], padding=0, borderwidth=0)
+
+    def draw_theme_icon(self, hovered):
+        p = self.palette
+        icon = Image.new("RGBA", (80, 80))
+        draw = ImageDraw.Draw(icon)
+        draw.ellipse((2, 2, 77, 77), fill=p["field_hover" if hovered else "field"],
+                     outline=p["marker" if hovered else "field_border"], width=2)
+        if self.active_theme == "light":
+            color = p["value"]
+            draw.ellipse((31, 31, 49, 49), outline=color, width=3)
+            for n in range(8):
+                angle = n * pi / 4
+                dx, dy = cos(angle), sin(angle)
+                draw.line((40 + 15 * dx, 40 + 15 * dy, 40 + 22 * dx, 40 + 22 * dy), fill=color, width=3)
+        else:
+            crescent = Image.new("L", icon.size, 0)
+            cut = ImageDraw.Draw(crescent)
+            cut.ellipse((23, 23, 56, 56), fill=255)
+            cut.ellipse((33, 17, 62, 47), fill=0)
+            icon.paste(p["date"], (0, 0, 80, 80), crescent)
+        return icon.resize((40, 40), Image.Resampling.LANCZOS)
 
     def build_inputs(self):
         self.inputs.columnconfigure(0, weight=1)
@@ -656,7 +792,7 @@ class ResearchApp:
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
         self.progress_panel.columnconfigure(1, weight=1)
         ttk.Label(self.progress_panel, text="期數", style="Section.TLabel").grid(row=1, column=0, padx=(2, 10), sticky="w")
-        self.season_picker = SeasonPicker(self.progress_panel, self.season, self.change_season)
+        self.season_picker = SeasonPicker(self.progress_panel, self.season, self.change_season, self.palette)
         self.season_picker.grid(row=1, column=1, sticky="ew", pady=(0, 8))
         self.progress_body = ttk.Frame(self.progress_panel)
         self.progress_body.grid(row=2, column=0, columnspan=2, sticky="ew")
@@ -685,7 +821,7 @@ class ResearchApp:
         self.fallback = tk.StringVar()
         ttk.Label(footer, text="ALAS 保底").pack(side="left")
         HelpTip(footer, "清單都無法選時，可用最短或最省規則跨期選擇。").pack(side="left", padx=(5, 8))
-        self.fallback_picker = Dropdown(footer, self.fallback, FALLBACK, width=13, menu_width=155)
+        self.fallback_picker = Dropdown(footer, self.fallback, FALLBACK, self.palette, width=13, menu_width=155)
         self.fallback_picker.pack(side="left")
         ttk.Button(footer, text="還原權重預設", command=self.restore_weights).pack(side="right", padx=(10, 0))
 
@@ -757,7 +893,7 @@ class ResearchApp:
             var = tk.StringVar()
             result[name] = var
             if name == "goal" and goal_choices:
-                control = Dropdown(pane, var, goal_choices, width=5, menu_width=75)
+                control = Dropdown(pane, var, goal_choices, self.palette, width=5, menu_width=75)
             else:
                 control = ttk.Entry(pane, textvariable=var, width=7, justify="right")
             control.grid(row=row, column=i, sticky="w", padx=2, pady=3)
@@ -776,7 +912,7 @@ class ResearchApp:
         spec = [("rank", "順位", 61), ("project", "科研項目", 178), ("filter", "ALAS 條件", 213),
                 ("hours", "時數", 54), ("coins", "物資", 72), ("cube", "魔方", 55), ("part", "部件", 56),
                 ("stage", "刷新策略", 116)]
-        self.table = ResultTable(panel, spec, ("score", "分數", 108), rows=9, scrolling=True)
+        self.table = ResultTable(panel, spec, ("score", "分數", 108), self.palette, rows=9, scrolling=True)
         self.table.pack(fill="both", expand=True)
         info = ttk.Frame(panel)
         info.pack(fill="x", pady=(12, 7))
@@ -787,14 +923,19 @@ class ResearchApp:
         filter_box = ttk.Frame(panel)
         filter_box.pack(fill="x", pady=(0, 6))
         self.filter_text = tk.Text(filter_box, height=5, wrap="word", padx=10, pady=8,
-                                   background=FIELD, foreground=CYAN, selectbackground=BLUE,
-                                   selectforeground=WHITE, highlightbackground=EDGE, highlightcolor=BLUE,
                                    highlightthickness=1, borderwidth=0, font=("Consolas", 10))
+        self.color_filter()
         self.filter_scroll = ttk.Scrollbar(filter_box, orient="vertical", command=self.filter_text.yview)
         self.filter_text.configure(yscrollcommand=self.update_filter_scroll)
         self.filter_text.pack(side="left", fill="x", expand=True)
         ttk.Label(panel, text="貼到 ALAS 的「自訂科研過濾器」。若有資源限制，ALAS 的物資、魔方與部件開關也要一致。",
                   style="Help.TLabel", wraplength=930).pack(anchor="w")
+
+    def color_filter(self):
+        p = self.palette
+        self.filter_text.configure(background=p["field"], foreground=p["value"], selectbackground=p["accent"],
+                                   selectforeground=p["on_accent"], highlightbackground=p["field_border"],
+                                   highlightcolor=p["marker"])
 
     def update_filter_scroll(self, first, last):
         self.filter_scroll.set(first, last)
@@ -808,7 +949,7 @@ class ResearchApp:
         panel.pack(fill="x")
         cols = [("name", "艦船／裝備", 278), ("remaining", "還缺圖紙", 100), ("rate", "估計日均", 111),
                 ("target", "截止日前需要日均", 156), ("date", "估計達標日", 135)]
-        self.forecast_table = ResultTable(panel, cols, ("status", "截止日判定", 112), rows=1)
+        self.forecast_table = ResultTable(panel, cols, ("status", "截止日判定", 112), self.palette, rows=1)
         self.forecast_table.pack(fill="x")
         cards = ttk.Frame(panel)
         cards.pack(fill="x", pady=(14, 9))
