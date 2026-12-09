@@ -546,7 +546,7 @@ class ResearchApp:
         self.header.pack(fill="x")
         self.heading = self.header.create_text(25, 12, text=APP_NAME, anchor="nw", fill=self.palette["text"],
                                                font=(UI_FONT, 19, "bold"))
-        self.subtitle = self.header.create_text(26, 51, text="輸入進度與偏好，產生 ALAS 自訂科研過濾器",
+        self.subtitle = self.header.create_text(26, 51, text="輸入艦船進度與偏好，規劃碧藍航線科研優先級",
                                                 anchor="nw", fill=self.palette["subtitle"], font=(UI_FONT, 10))
         self.theme_button = HelpTip(self.header, "", self.toggle_theme, text="", width=0, style="Theme.TButton")
         self.theme_button.place(relx=1, x=-24, y=42, anchor="e")
@@ -650,6 +650,7 @@ class ResearchApp:
                 backdrop.set_theme(palette, self.harbor_artwork[mode])
             self.header.itemconfigure(self.heading, fill=palette["text"])
             self.header.itemconfigure(self.subtitle, fill=palette["subtitle"])
+            self.progress_panel.surface.itemconfigure(self.season_label, fill=palette["text"])
             self.color_filter()
             self.recolor_children(self.root)
         self.update_theme_button()
@@ -821,10 +822,17 @@ class ResearchApp:
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
         ttk.Label(self.progress_panel, text="目前進度與目標", style="PanelTitle.TLabel").grid(
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        season_font = (UI_FONT, 11, "bold")
+        label_width = tkfont.Font(root=self.root, font=season_font).measure("期數")
+        self.progress_panel.columnconfigure(0, minsize=label_width + 12)
         self.progress_panel.columnconfigure(1, weight=1)
-        ttk.Label(self.progress_panel, text="期數", style="Section.TLabel").grid(row=1, column=0, padx=(2, 10), sticky="w")
+        surface = self.progress_panel.surface
+        self.season_label = surface.create_text(0, 0, text="期數", font=season_font,
+                                                fill=self.palette["text"], anchor="w")
         self.season_picker = SeasonPicker(self.progress_panel, self.season, self.change_season, self.palette)
         self.season_picker.grid(row=1, column=1, sticky="ew", pady=(0, 8))
+        self.season_picker.bind("<Configure>", self.align_season_label, add="+")
+        surface.bind("<Configure>", self.align_season_label, add="+")
         self.progress_body = ttk.Frame(self.progress_panel)
         self.progress_body.grid(row=2, column=0, columnspan=2, sticky="ew")
         weights.columnconfigure((0, 1), weight=1, uniform="weights")
@@ -855,6 +863,13 @@ class ResearchApp:
         self.fallback_picker = Dropdown(footer, self.fallback, FALLBACK, self.palette, width=13, menu_width=155)
         self.fallback_picker.pack(side="left")
         ttk.Button(footer, text="還原權重預設", command=self.restore_weights).pack(side="right", padx=(10, 0))
+
+    def align_season_label(self, _):
+        panel, picker = self.progress_panel, self.season_picker
+        surface = panel.surface
+        x = panel.grid_bbox(0, 1)[0] + 2 - surface.winfo_x()
+        y = picker.winfo_y() + picker.winfo_height() / 2 - surface.winfo_y()
+        surface.coords(self.season_label, x, y)
 
     def build_progress(self):
         progress = self.progress_body
