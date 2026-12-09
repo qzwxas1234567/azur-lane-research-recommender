@@ -11,7 +11,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import tkinter.font as tkfont
 
-from PIL import Image, ImageOps, ImageTk
+from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 import research as model
 
@@ -22,14 +22,20 @@ PROFILE_DIR = APP_DIR / ".local"
 PROFILE = PROFILE_DIR / "profile.json"
 APP_NAME = "科研推薦器"
 
-NAVY = "#0B2B46"
-INK = "#173951"
-MUTED = "#426079"
-PAPER = "#F4FAFF"
-ICE = "#E2F0FB"
-EDGE = "#B2CBE0"
-BLUE = "#1767A3"
-WHITE = "#FFFFFF"
+NAVY = "#091629"
+PANEL = "#101F35"
+FIELD = "#0A192D"
+LAYER = "#172B47"
+EDGE = "#2C5282"
+BLUE = "#1667C4"
+WHITE = "#F1F7FF"
+MUTED = "#ADC3DB"
+CYAN = "#70E2F2"
+AMBER = "#F9C77C"
+POSITIVE = "#80E5B6"
+NEGATIVE = "#FFA68D"
+UI_FONT = "Microsoft JhengHei UI"
+FORECAST_CARDS = ("整體達標日", "每日科研", "每日物資", "每日魔方", "每日部件")
 
 NUMERIC_FIELDS = (
     ("coins", "省物資傾向", "0 以上。越大，花費物資越多的項目扣分越重。"),
@@ -131,6 +137,7 @@ class HarborBackground(tk.Canvas):
                          height=84 if header else 1)
         self.artwork = artwork
         self.header = header
+        self.rendered = artwork
         self.photo = None
         self.image_id = self.create_image(0, 0, anchor="nw")
         self.bind("<Configure>", self.resize)
@@ -144,8 +151,75 @@ class HarborBackground(tk.Canvas):
             shade = Image.new("RGB", (width, event.height), NAVY)
             ramp = Image.frombytes("L", (256, 1), bytes(min(238, 2 * n) for n in range(255, -1, -1)))
             image.paste(shade, (0, 0), ramp.resize(shade.size, Image.Resampling.BILINEAR))
+        else:
+            image = Image.blend(image, Image.new("RGB", size, NAVY), 0.13)
+        self.rendered = image
         self.photo = ImageTk.PhotoImage(image, master=self)
         self.itemconfigure(self.image_id, image=self.photo)
+
+
+class GlassPanel(tk.Frame):
+    def __init__(self, parent, backdrop, *, padding=12):
+        super().__init__(parent, background=PANEL, padx=padding, pady=padding,
+                         highlightthickness=1, highlightbackground=EDGE)
+        self.backdrop = backdrop
+        self.surface = tk.Canvas(self, background=PANEL, highlightthickness=0, borderwidth=0, takefocus=False)
+        self.surface.place(relwidth=1, relheight=1, bordermode="inside")
+        self.image_id = self.surface.create_image(0, 0, anchor="nw")
+        self.photo = None
+        self.surface.bind("<Configure>", self.refresh)
+        backdrop.bind("<Configure>", self.refresh, add="+")
+
+    def refresh(self, _):
+        width, height = self.surface.winfo_width(), self.surface.winfo_height()
+        if width <= 1 or height <= 1:
+            return
+        x = self.surface.winfo_rootx() - self.backdrop.winfo_rootx()
+        y = self.surface.winfo_rooty() - self.backdrop.winfo_rooty()
+        crop = self.backdrop.rendered.crop((x, y, x + width, y + height))
+        tinted = Image.blend(crop, Image.new("RGB", (width, height), PANEL), 0.88)
+        self.photo = ImageTk.PhotoImage(tinted, master=self.surface)
+        self.surface.itemconfigure(self.image_id, image=self.photo)
+
+
+class HelpTip(ttk.Button):
+    def __init__(self, parent, text):
+        super().__init__(parent, text="?", width=2, style="Help.TButton", command=self.show)
+        self.description = text
+        self.pending = None
+        self.tip = None
+        self.bind("<Enter>", lambda event: self.schedule())
+        self.bind("<Leave>", lambda event: self.hide())
+        self.bind("<FocusOut>", lambda event: self.hide())
+        self.bind("<Escape>", lambda event: self.hide())
+
+    def schedule(self):
+        self.hide()
+        self.pending = self.after(350, self.show)
+
+    def show(self):
+        self.hide()
+        root = self.winfo_toplevel()
+        self.tip = tk.Label(root, text=self.description, background=FIELD, foreground=WHITE,
+                            highlightthickness=1, highlightbackground=EDGE, wraplength=270,
+                            padx=10, pady=7, justify="left", font=(UI_FONT, 10))
+        self.tip.update_idletasks()
+        x = self.winfo_rootx() - root.winfo_rootx()
+        y = self.winfo_rooty() - root.winfo_rooty() + self.winfo_height() + 4
+        self.tip.place(x=max(0, min(x, root.winfo_width() - self.tip.winfo_reqwidth() - 6)), y=y)
+        self.tip.lift()
+
+    def hide(self):
+        if self.pending is not None:
+            self.after_cancel(self.pending)
+            self.pending = None
+        if self.tip is not None:
+            self.tip.destroy()
+            self.tip = None
+
+    def destroy(self):
+        self.hide()
+        super().destroy()
 
 
 class Dropdown(ttk.Button):
@@ -176,7 +250,7 @@ class Dropdown(ttk.Button):
         root = self.winfo_toplevel()
         popup = self.popup = tk.Frame(root, background=EDGE, padx=1, pady=1)
         width = min(max(self.menu_width, self.winfo_width()), root.winfo_width())
-        canvas = tk.Canvas(popup, highlightthickness=0, background=PAPER)
+        canvas = tk.Canvas(popup, highlightthickness=0, background=PANEL)
         options = ttk.Frame(canvas)
         window = canvas.create_window(0, 0, window=options, anchor="nw")
         canvas.bind("<Configure>", lambda event: canvas.itemconfigure(window, width=event.width))
@@ -280,6 +354,72 @@ class SeasonPicker(Dropdown):
         return prefix + "、".join(names[:middle]) + "、\n　" + "、".join(names[middle:]) + "）"
 
 
+class ResultTable(ttk.Frame):
+    def __init__(self, parent, columns, metric, *, rows, scrolling=False):
+        super().__init__(parent, style="Table.TFrame")
+        self.main = self.make_tree(columns, rows)
+        self.metric = self.make_tree((metric,), rows, takefocus=False)
+        self.main.grid(row=0, column=0, sticky="nsew")
+        self.metric.grid(row=0, column=1, sticky="nsew")
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(0, weight=1)
+        self.bar = None
+        if scrolling:
+            self.bar = ttk.Scrollbar(self, orient="vertical", command=self.main.yview)
+            self.bar.grid(row=0, column=2, sticky="ns")
+        self.main.configure(yscrollcommand=self.sync_scroll)
+        self.main.bind("<<TreeviewSelect>>", self.sync_selection)
+        self.metric.bind("<Button-1>", self.select_metric)
+        self.metric.bind("<MouseWheel>", self.scroll_metric)
+        for name, color in (("positive", POSITIVE), ("negative", NEGATIVE), ("muted", MUTED), ("cyan", CYAN)):
+            self.metric.tag_configure(name, foreground=color)
+
+    def make_tree(self, specs, rows, *, takefocus=True):
+        tree = ttk.Treeview(self, columns=[key for key, _, _ in specs], show="headings", height=rows,
+                            takefocus=takefocus, selectmode="browse")
+        for key, label, width in specs:
+            tree.heading(key, text=label, anchor="w" if key in ("name", "project", "filter", "stage", "status") else "center")
+            tree.column(key, width=width, minwidth=min(width, 56), stretch=key in ("project", "filter", "name"),
+                        anchor="w" if key in ("project", "filter", "name", "stage", "status") else "e")
+        tree.tag_configure("stripe", background=LAYER)
+        return tree
+
+    def sync_scroll(self, first, last):
+        self.metric.yview_moveto(first)
+        if self.bar:
+            self.bar.set(first, last)
+
+    def sync_selection(self, _):
+        selected = tuple(iid for iid in self.main.selection() if self.metric.exists(iid))
+        self.metric.selection_set(selected)
+
+    def select_metric(self, event):
+        iid = self.metric.identify_row(event.y)
+        if iid:
+            self.main.selection_set(iid)
+            self.main.focus(iid)
+            self.main.focus_set()
+        return "break"
+
+    def scroll_metric(self, event):
+        if event.delta:
+            self.main.yview_scroll(-1 if event.delta > 0 else 1, "units")
+        return "break"
+
+    def clear(self):
+        for tree in (self.main, self.metric):
+            tree.delete(*tree.get_children())
+
+    def add(self, values, metric, tone, *, alternate=False):
+        stripes = ("stripe",) if alternate else ()
+        iid = self.main.insert("", "end", values=values, tags=stripes)
+        self.metric.insert("", "end", iid=iid, values=(metric,), tags=(*stripes, tone))
+
+    def resize_rows(self, count):
+        for tree in (self.main, self.metric):
+            tree.configure(height=max(1, count))
+
+
 class ResearchApp:
     def __init__(self, root):
         self.root = root
@@ -303,19 +443,21 @@ class ResearchApp:
         top.create_text(26, 51, text="輸入進度與偏好，產生 ALAS 自訂科研過濾器", anchor="nw", fill="#E3F2FF",
                         font=("Microsoft JhengHei UI", 10))
 
-        footer = ttk.Frame(root, padding=(16, 0, 16, 10), style="Footer.TFrame")
+        footer = ttk.Frame(root, padding=(18, 4, 18, 11), style="Footer.TFrame")
         footer.pack(side="bottom", fill="x")
-        ttk.Label(footer, textvariable=self.status, style="Footer.TLabel").pack(fill="x", pady=(0, 5))
-        self.compute_button = ttk.Button(footer, text="產生推薦", style="Accent.TButton", command=self.compute)
-        self.compute_button.pack(fill="x")
+        ttk.Label(footer, textvariable=self.status, style="Footer.TLabel").pack(side="left", fill="x", expand=True)
+        self.compute_button = ttk.Button(footer, text="產生推薦", style="Accent.TButton", width=18, command=self.compute)
+        self.compute_button.pack(side="right", padx=(14, 0))
 
         self.notebook = ttk.Notebook(root)
         self.notebook.pack(fill="both", expand=True, padx=14, pady=(12, 7))
         self.inputs = ttk.Frame(self.notebook, padding=14)
         self.ranking = ttk.Frame(self.notebook, padding=14)
         self.forecast = ttk.Frame(self.notebook, padding=14)
+        self.backdrops = {}
         for page in (self.inputs, self.ranking, self.forecast):
-            HarborBackground(page, artwork).place(relwidth=1, relheight=1, bordermode="ignore")
+            backdrop = self.backdrops[page] = HarborBackground(page, artwork)
+            backdrop.place(relwidth=1, relheight=1, bordermode="ignore")
         self.notebook.add(self.inputs, text="設定與進度")
         self.notebook.add(self.ranking, text="優先級與過濾器")
         self.notebook.add(self.forecast, text="達標預估")
@@ -338,99 +480,128 @@ class ResearchApp:
         if "clam" in style.theme_names():
             style.theme_use("clam")
         self.root.configure(background=NAVY)
-        self.root.option_add("*Font", ("Microsoft JhengHei UI", 10))
-        style.configure("TFrame", background=PAPER)
+        style.configure(".", font=(UI_FONT, 10))
+        style.configure("TFrame", background=PANEL)
+        style.configure("Table.TFrame", background=EDGE)
+        style.configure("Card.TFrame", background=LAYER, borderwidth=1, relief="solid", bordercolor=EDGE,
+                        lightcolor=EDGE, darkcolor=EDGE)
         style.configure("Footer.TFrame", background=NAVY)
-        style.configure("Footer.TLabel", background=NAVY, foreground="#E3F2FF")
-        style.configure("TLabelframe", background=PAPER, bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE)
-        style.configure("TLabelframe.Label", background=PAPER, foreground=INK,
-                        font=("Microsoft JhengHei UI", 12, "bold"))
-        style.configure("TLabel", background=PAPER, foreground=INK)
+        style.configure("Footer.TLabel", background=NAVY, foreground=MUTED)
+        style.configure("TLabel", background=PANEL, foreground=WHITE, font=(UI_FONT, 10))
+        style.configure("PanelTitle.TLabel", font=(UI_FONT, 13, "bold"), foreground=WHITE)
         style.configure("TSeparator", background=EDGE)
-        style.configure("TCheckbutton", background=PAPER, foreground=INK)
-        style.map("TCheckbutton", background=[("active", PAPER)])
-        style.configure("TEntry", foreground=INK, fieldbackground=WHITE,
-                        bordercolor=EDGE, lightcolor=WHITE, darkcolor=WHITE)
-        style.map("TEntry", bordercolor=[("focus", BLUE)])
-        style.configure("TButton", background=ICE, foreground=INK, bordercolor=EDGE)
-        style.map("TButton", background=[("pressed", EDGE), ("active", "#D3E8F9")])
+        style.configure("TCheckbutton", background=PANEL, foreground=WHITE)
+        style.map("TCheckbutton", background=[("active", PANEL)])
+        style.configure("TEntry", foreground=CYAN, fieldbackground=FIELD, insertcolor=WHITE,
+                        bordercolor=EDGE, lightcolor=FIELD, darkcolor=FIELD, selectbackground=BLUE,
+                        selectforeground=WHITE, padding=(4, 2), font=(UI_FONT, 10))
+        style.map("TEntry", bordercolor=[("focus", CYAN)])
+        style.configure("TButton", background=LAYER, foreground=WHITE, bordercolor=EDGE,
+                        lightcolor=EDGE, darkcolor=EDGE, focuscolor=CYAN, relief="solid", padding=(9, 4),
+                        borderwidth=1, font=(UI_FONT, 10))
+        style.map("TButton", background=[("pressed", "#203D62"), ("active", "#1D3658")])
         style.layout("Dropdown.TButton", style.layout("TMenubutton"))
-        style.configure("Dropdown.TButton", anchor="w", justify="left", padding=(4, 2), background=ICE,
-                        foreground=INK, bordercolor=EDGE)
+        style.configure("Dropdown.TButton", anchor="w", justify="left", padding=(5, 2), background=FIELD,
+                        foreground=WHITE, arrowcolor=CYAN, bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE)
         style.configure("DropdownItem.TButton", anchor="w", justify="left", padding=(8, 4))
         style.configure("SelectedDropdown.TButton", anchor="w", justify="left", padding=(8, 4),
                         background=BLUE, foreground=WHITE)
-        style.map("SelectedDropdown.TButton", background=[("active", "#1A74B6")])
-        style.configure("Treeview", rowheight=26, background=WHITE, fieldbackground=WHITE,
-                        bordercolor=EDGE, foreground=INK, font=("Microsoft JhengHei UI", 10))
-        style.configure("Treeview.Heading", background=ICE, foreground=INK, bordercolor=EDGE,
-                        font=("Microsoft JhengHei UI", 10, "bold"))
-        style.map("Treeview", background=[("selected", BLUE)], foreground=[("selected", WHITE)])
-        style.configure("Accent.TButton", background=BLUE, foreground=WHITE, padding=(18, 12),
-                        bordercolor="#4D9AD0", lightcolor=BLUE, darkcolor=BLUE,
-                        font=("Microsoft JhengHei UI", 12, "bold"))
-        style.map("Accent.TButton", background=[("pressed", "#104E80"), ("active", "#1A74B6")])
-        style.configure("Section.TLabel", font=("Microsoft JhengHei UI", 11, "bold"), foreground=INK)
-        style.configure("Help.TLabel", font=("Microsoft JhengHei UI", 9), foreground=MUTED)
-        style.configure("Difference.TLabel", font=("Microsoft JhengHei UI", 10, "bold"), foreground=BLUE)
+        style.map("SelectedDropdown.TButton", background=[("active", "#1D76D7")])
+        style.configure("Treeview", rowheight=29, background=PANEL, fieldbackground=PANEL,
+                        bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE, foreground=WHITE, font=(UI_FONT, 10))
+        style.configure("Treeview.Heading", background="#1C3555", foreground=WHITE, bordercolor=EDGE,
+                        lightcolor=EDGE, darkcolor=EDGE, relief="flat", font=(UI_FONT, 10, "bold"))
+        style.map("Treeview.Heading", background=[("active", "#244267")])
+        style.map("Treeview", background=[("selected", "#244D77")], foreground=[("selected", WHITE)])
+        style.configure("Vertical.TScrollbar", background=EDGE, troughcolor=FIELD,
+                        bordercolor=FIELD, lightcolor=EDGE, darkcolor=EDGE, arrowcolor=WHITE, relief="flat")
+        for button, size, padding in (("Accent.TButton", 12, (16, 8)), ("Copy.TButton", 10, (12, 4))):
+            style.configure(button, background=BLUE, foreground=WHITE, padding=padding,
+                            bordercolor="#4F93DD", lightcolor=BLUE, darkcolor=BLUE,
+                            font=(UI_FONT, size, "bold"))
+            style.map(button, background=[("pressed", "#124C95"), ("active", "#1D74D2")])
+        style.configure("Section.TLabel", font=(UI_FONT, 11, "bold"), foreground=WHITE)
+        style.configure("Help.TLabel", font=(UI_FONT, 9), foreground=MUTED)
+        style.configure("Help.TButton", font=(UI_FONT, 9, "bold"), foreground=CYAN, padding=(1, 0),
+                        background=PANEL, bordercolor=EDGE)
+        style.configure("Difference.TLabel", font=(UI_FONT, 10, "bold"), foreground=CYAN)
+        style.configure("CardCaption.TLabel", font=(UI_FONT, 9), background=LAYER, foreground=MUTED)
+        style.configure("CardValue.TLabel", font=(UI_FONT, 16, "bold"), background=LAYER, foreground=CYAN)
+        style.configure("DateValue.TLabel", font=(UI_FONT, 16, "bold"), background=LAYER, foreground=AMBER)
         style.configure("TNotebook", background=NAVY, bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE)
-        style.configure("TNotebook.Tab", bordercolor=EDGE, padding=(16, 7))
-        style.map("TNotebook.Tab", background=[("selected", PAPER), ("active", ICE), ("!selected", "#D0E4F5")],
-                  foreground=[("selected", "#125782"), ("!selected", INK)])
-        if "vista" in style.theme_names():
-            indicator = "Settings.Checkbutton.indicator"
-            if indicator not in style.element_names():
-                style.element_create(indicator, "from", "vista", "Checkbutton.indicator")
-            style.layout("Settings.TCheckbutton", [
-                ("Checkbutton.padding", {"sticky": "nswe", "children": [
-                    (indicator, {"side": "left"}),
-                    ("Checkbutton.focus", {"side": "left", "children": [
-                        ("Checkbutton.label", {"sticky": "w"}),
-                    ]}),
+        style.configure("TNotebook.Tab", bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE,
+                        padding=(20, 9), relief="flat", font=(UI_FONT, 10, "bold"))
+        style.map("TNotebook.Tab", background=[("selected", BLUE), ("active", LAYER), ("!selected", NAVY)],
+                  foreground=[("selected", WHITE), ("!selected", MUTED)],
+                  padding=[("selected", (20, 9)), ("!selected", (20, 9))],
+                  lightcolor=[("selected", BLUE), ("!selected", EDGE)])
+
+        self.checkmark_images = []
+        for selected in (False, True):
+            mark = Image.new("RGBA", (19, 18))
+            draw = ImageDraw.Draw(mark)
+            draw.rounded_rectangle((0, 2, 14, 16), radius=3, fill=BLUE if selected else FIELD,
+                                   outline=CYAN if selected else EDGE)
+            if selected:
+                draw.line(((3, 9), (6, 12), (11, 6)), fill=WHITE, width=2, joint="curve")
+            self.checkmark_images.append(ImageTk.PhotoImage(mark, master=self.root))
+        indicator = "Harbor.Checkbutton.indicator"
+        style.element_create(indicator, "image", self.checkmark_images[0], ("selected", self.checkmark_images[1]))
+        style.layout("Settings.TCheckbutton", [
+            ("Checkbutton.padding", {"sticky": "nswe", "children": [
+                (indicator, {"side": "left"}),
+                ("Checkbutton.focus", {"side": "left", "children": [
+                    ("Checkbutton.label", {"sticky": "w"}),
                 ]}),
-            ])
+            ]}),
+        ])
 
     def build_inputs(self):
-        self.inputs.columnconfigure(0, weight=2)
+        self.inputs.columnconfigure(0, weight=1)
         self.inputs.columnconfigure(1, weight=1)
-        weights = ttk.LabelFrame(self.inputs, text="科研權重與限制", padding=8)
-        weights.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
-        self.progress_panel = ttk.LabelFrame(self.inputs, text="目前進度與目標", padding=10)
-        self.progress_panel.grid(row=0, column=1, sticky="new", padx=(10, 0))
+        backdrop = self.backdrops[self.inputs]
+        weights = GlassPanel(self.inputs, backdrop, padding=14)
+        weights.grid(row=0, column=0, sticky="new", padx=(0, 8))
+        self.progress_panel = GlassPanel(self.inputs, backdrop, padding=12)
+        self.progress_panel.grid(row=0, column=1, sticky="new", padx=(8, 0))
+        ttk.Label(weights, text="科研權重與限制", style="PanelTitle.TLabel").grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+        ttk.Label(self.progress_panel, text="目前進度與目標", style="PanelTitle.TLabel").grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
         self.progress_panel.columnconfigure(1, weight=1)
-        ttk.Label(self.progress_panel, text="期數", style="Section.TLabel").grid(row=0, column=0, padx=(2, 10), sticky="w")
+        ttk.Label(self.progress_panel, text="期數", style="Section.TLabel").grid(row=1, column=0, padx=(2, 10), sticky="w")
         self.season_picker = SeasonPicker(self.progress_panel, self.season, self.change_season)
-        self.season_picker.grid(row=0, column=1, sticky="ew", pady=(0, 5))
+        self.season_picker.grid(row=1, column=1, sticky="ew", pady=(0, 8))
         self.progress_body = ttk.Frame(self.progress_panel)
-        self.progress_body.grid(row=1, column=0, columnspan=2, sticky="ew")
-        weights.columnconfigure(2, weight=1)
+        self.progress_body.grid(row=2, column=0, columnspan=2, sticky="ew")
+        weights.columnconfigure((0, 1), weight=1, uniform="weights")
         self.numbers = {}
-        for row, (key, label, help_text) in enumerate(NUMERIC_FIELDS):
-            var = tk.StringVar()
-            self.numbers[key] = var
-            ttk.Label(weights, text=label).grid(row=row, column=0, sticky="w", pady=2)
-            ttk.Entry(weights, textvariable=var, width=13).grid(row=row, column=1, sticky="w", padx=(8, 10), pady=2)
-            ttk.Label(weights, text=help_text, style="Help.TLabel", wraplength=290, justify="left").grid(
-                row=row, column=2, sticky="w", pady=2)
-        switch_start = len(NUMERIC_FIELDS) + 1
-        ttk.Separator(weights).grid(row=switch_start - 1, column=0, columnspan=3, sticky="ew", pady=5)
+        for index, (key, label, help_text) in enumerate(NUMERIC_FIELDS):
+            column, row = divmod(index, 4)
+            field = ttk.Frame(weights, padding=(5, 4))
+            field.grid(row=row + 1, column=column, sticky="ew", padx=(0, 9) if column == 0 else (9, 0), pady=2)
+            self.numbers[key] = variable = tk.StringVar()
+            ttk.Entry(field, textvariable=variable, width=8, justify="right").pack(side="right", padx=(7, 0))
+            ttk.Label(field, text=label).pack(side="left")
+            HelpTip(field, help_text).pack(side="left", padx=(5, 0))
+        ttk.Separator(weights).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(12, 10))
         self.switches = {}
-        for row, (key, label, help_text) in enumerate(SWITCHES, switch_start):
-            var = tk.BooleanVar()
-            self.switches[key] = var
-            ttk.Checkbutton(weights, text=label, variable=var, style="Settings.TCheckbutton").grid(
-                row=row, column=0, columnspan=2, sticky="w", pady=1)
-            ttk.Label(weights, text=help_text, style="Help.TLabel", wraplength=290, justify="left").grid(
-                row=row, column=2, sticky="w", pady=1)
-        i = switch_start + len(SWITCHES)
+        for index, (key, label, help_text) in enumerate(SWITCHES):
+            row, column = divmod(index, 2)
+            field = ttk.Frame(weights, padding=(5, 2))
+            field.grid(row=row + 6, column=column, sticky="w", padx=(0, 9) if column == 0 else (9, 0), pady=2)
+            self.switches[key] = variable = tk.BooleanVar()
+            ttk.Checkbutton(field, text=label, variable=variable, style="Settings.TCheckbutton").pack(side="left")
+            HelpTip(field, help_text).pack(side="left", padx=(4, 0))
+        ttk.Separator(weights).grid(row=9, column=0, columnspan=2, sticky="ew", pady=(12, 10))
+        footer = ttk.Frame(weights, padding=(5, 0))
+        footer.grid(row=10, column=0, columnspan=2, sticky="ew")
         self.fallback = tk.StringVar()
-        ttk.Label(weights, text="ALAS 保底").grid(row=i, column=0, sticky="w", pady=(5, 0))
-        self.fallback_picker = Dropdown(weights, self.fallback, FALLBACK, width=13, menu_width=155)
-        self.fallback_picker.grid(row=i, column=1, sticky="w", padx=(8, 10), pady=(5, 0))
-        ttk.Label(weights, text="清單都無法選時，可用最短或最省規則跨期選擇。", style="Help.TLabel",
-                  wraplength=290, justify="left").grid(row=i, column=2, sticky="w", pady=(5, 0))
-        ttk.Button(weights, text="還原權重預設", command=self.restore_weights).grid(
-            row=i + 1, column=0, columnspan=2, sticky="w", pady=(5, 0))
+        ttk.Label(footer, text="ALAS 保底").pack(side="left")
+        HelpTip(footer, "清單都無法選時，可用最短或最省規則跨期選擇。").pack(side="left", padx=(5, 8))
+        self.fallback_picker = Dropdown(footer, self.fallback, FALLBACK, width=13, menu_width=155)
+        self.fallback_picker.pack(side="left")
+        ttk.Button(footer, text="還原權重預設", command=self.restore_weights).pack(side="right", padx=(10, 0))
 
     def build_progress(self):
         progress = self.progress_body
@@ -445,7 +616,7 @@ class ResearchApp:
         for r, ship in enumerate(data["ships"], 1):
             ttk.Label(progress, text=ship["name"] + ("（彩）" if ship["rarity"] == "dr" else "（金）"),
                       wraplength=128).grid(
-                row=r, column=0, sticky="w", pady=4, padx=2)
+                row=r, column=0, sticky="w", pady=3, padx=2)
             choices = tuple(model.ship_goals(ship["rarity"], self.season))
             self.ship_fields[ship["id"]], self.ship_differences[ship["id"]] = self.progress_fields(
                 progress, r, SHIP_COLUMNS, goal_choices=choices)
@@ -503,61 +674,69 @@ class ResearchApp:
                 control = Dropdown(pane, var, goal_choices, width=5, menu_width=75)
             else:
                 control = ttk.Entry(pane, textvariable=var, width=7, justify="right")
-            control.grid(row=row, column=i, sticky="w", padx=2, pady=4)
+            control.grid(row=row, column=i, sticky="w", padx=2, pady=3)
         difference = tk.StringVar()
         ttk.Label(pane, textvariable=difference, style="Difference.TLabel", anchor="e", width=5).grid(
-            row=row, column=4, sticky="ew", padx=2, pady=4)
+            row=row, column=4, sticky="ew", padx=2, pady=3)
         return result, difference
 
-    def create_table(self, parent, specs, rows):
-        frame = ttk.Frame(parent)
-        table = ttk.Treeview(frame, columns=[x[0] for x in specs], show="headings", height=rows)
-        for key, label, width in specs:
-            table.heading(key, text=label)
-            table.column(key, width=width, stretch=key in ("project", "filter", "name"),
-                         anchor="w" if key in ("name", "project", "filter", "stage", "status") else "e")
-        y = ttk.Scrollbar(frame, orient="vertical", command=table.yview)
-        table.configure(yscrollcommand=y.set)
-        table.pack(side="left", fill="both", expand=True)
-        y.pack(side="right", fill="y")
-        table.tag_configure("alt", background="#EDF6FD")
-        table.tag_configure("late", foreground="#9F3927")
-        return frame, table
-
     def build_ranking(self):
-        panel = ttk.Frame(self.ranking, padding=10)
+        panel = GlassPanel(self.ranking, self.backdrops[self.ranking], padding=12)
         panel.pack(fill="both", expand=True)
-        spec = [("rank","順位",48),("project","科研項目",157),("filter","ALAS 條件",184),
-                ("hours","時數",50),("coins","物資",62),("cube","魔方",42),("part","部件",48),
-                ("score","分數",90),("stage","刷新策略",122)]
-        frame, self.table = self.create_table(panel, spec, 10)
-        frame.pack(fill="both", expand=True)
         table_toolbar = ttk.Frame(panel)
-        table_toolbar.pack(fill="x", pady=(6, 8))
+        table_toolbar.pack(fill="x", pady=(0, 8))
         ttk.Label(table_toolbar, textvariable=self.filter_summary).pack(side="left")
         ttk.Button(table_toolbar, text="匯出優先級 CSV", command=self.save_csv).pack(side="right")
+        spec = [("rank", "順位", 61), ("project", "科研項目", 178), ("filter", "ALAS 條件", 213),
+                ("hours", "時數", 54), ("coins", "物資", 72), ("cube", "魔方", 55), ("part", "部件", 56),
+                ("stage", "刷新策略", 116)]
+        self.table = ResultTable(panel, spec, ("score", "分數", 108), rows=9, scrolling=True)
+        self.table.pack(fill="both", expand=True)
         info = ttk.Frame(panel)
-        info.pack(fill="x")
+        info.pack(fill="x", pady=(12, 7))
         ttk.Label(info, text="自訂科研過濾器", style="Section.TLabel").pack(side="left")
-        ttk.Button(info, text="複製", command=self.copy_filter).pack(side="right", padx=(8, 0))
+        self.copy_button = ttk.Button(info, text="複製", style="Copy.TButton", command=self.copy_filter)
+        self.copy_button.pack(side="left", padx=(10, 0))
         ttk.Button(info, text="儲存純文字", command=self.save_filter).pack(side="right")
-        self.filter_text = tk.Text(panel, height=6, wrap="word", padx=8, pady=6,
-                                   background=WHITE, foreground=INK, highlightbackground=EDGE,
+        filter_box = ttk.Frame(panel)
+        filter_box.pack(fill="x", pady=(0, 6))
+        self.filter_text = tk.Text(filter_box, height=5, wrap="word", padx=10, pady=8,
+                                   background=FIELD, foreground=CYAN, selectbackground=BLUE,
+                                   selectforeground=WHITE, highlightbackground=EDGE, highlightcolor=BLUE,
                                    highlightthickness=1, borderwidth=0, font=("Consolas", 10))
-        self.filter_text.pack(fill="x", pady=(6, 6))
+        self.filter_scroll = ttk.Scrollbar(filter_box, orient="vertical", command=self.filter_text.yview)
+        self.filter_text.configure(yscrollcommand=self.update_filter_scroll)
+        self.filter_text.pack(side="left", fill="x", expand=True)
         ttk.Label(panel, text="貼到 ALAS 的「自訂科研過濾器」。若有資源限制，ALAS 的物資、魔方與部件開關也要一致。",
                   style="Help.TLabel", wraplength=930).pack(anchor="w")
 
+    def update_filter_scroll(self, first, last):
+        self.filter_scroll.set(first, last)
+        if float(first) == 0 and float(last) == 1:
+            self.filter_scroll.pack_forget()
+        elif not self.filter_scroll.winfo_manager():
+            self.filter_scroll.pack(side="right", fill="y", before=self.filter_text)
+
     def build_forecast(self):
-        panel = ttk.Frame(self.forecast, padding=10)
+        panel = GlassPanel(self.forecast, self.backdrops[self.forecast], padding=12)
         panel.pack(fill="x")
-        cols = [("name","艦船／裝備",250),("remaining","還缺圖紙",90),("rate","估計日均",100),
-                ("target","截止日前需要日均",137),("date","估計達標日",119),("status","截止日判定",104)]
-        max_targets = max(len(data["ships"]) + bool(data["gear"]) for data in model.SEASONS.values())
-        f, self.forecast_table = self.create_table(panel, cols, max_targets)
-        f.pack(fill="x")
-        ttk.Label(panel, textvariable=self.forecast_summary, justify="left",
-                  wraplength=940).pack(anchor="w", pady=14)
+        cols = [("name", "艦船／裝備", 278), ("remaining", "還缺圖紙", 100), ("rate", "估計日均", 111),
+                ("target", "截止日前需要日均", 156), ("date", "估計達標日", 135)]
+        self.forecast_table = ResultTable(panel, cols, ("status", "截止日判定", 112), rows=1)
+        self.forecast_table.pack(fill="x")
+        cards = ttk.Frame(panel)
+        cards.pack(fill="x", pady=(14, 9))
+        self.forecast_cards = []
+        for index, title in enumerate(FORECAST_CARDS):
+            cards.columnconfigure(index, weight=1, uniform="metrics")
+            card = ttk.Frame(cards, style="Card.TFrame", padding=(12, 8))
+            card.grid(row=0, column=index, sticky="nsew", padx=(0, 8) if index + 1 < len(FORECAST_CARDS) else 0)
+            ttk.Label(card, text=title, style="CardCaption.TLabel").pack(anchor="w")
+            variable = tk.StringVar(value="—")
+            self.forecast_cards.append(variable)
+            ttk.Label(card, textvariable=variable, style="DateValue.TLabel" if index == 0 else "CardValue.TLabel").pack(anchor="w")
+        ttk.Label(panel, textvariable=self.forecast_summary, style="Help.TLabel", justify="left",
+                  wraplength=930).pack(anchor="w", pady=(0, 5))
         ttk.Label(panel, text="刷新與掉落採用舊期近似分布，定向項目的實際出現率會隨艦船進度改變。",
                   style="Help.TLabel", wraplength=950).pack(anchor="w")
 
@@ -634,7 +813,10 @@ class ResearchApp:
             else:
                 self.result = None
                 for table in (self.table, self.forecast_table):
-                    table.delete(*table.get_children())
+                    table.clear()
+                self.forecast_table.resize_rows(1)
+                for variable in self.forecast_cards:
+                    variable.set("—")
                 self.filter_summary.set(f"第 {self.season} 期尚未產生推薦。")
                 self.forecast_summary.set("")
                 self.show_filter("")
@@ -667,14 +849,15 @@ class ResearchApp:
 
     def render(self, settings, deadline):
         r = self.result
-        for table in (self.table, self.forecast_table):
-            table.delete(*table.get_children())
-        for row in r.rows:
+        self.table.clear()
+        self.forecast_table.clear()
+        self.forecast_table.resize_rows(len(r.estimates))
+        for index, row in enumerate(r.rows):
             opt = row.option
             stage = "刷新前" if row.rank <= settings.cutoff else "刷新後備選"
-            self.table.insert("", "end",
-                values=(row.rank,opt.label,opt.selector,f"{opt.hours:g}",f"{opt.coins:,}",opt.cubes,opt.parts,
-                        f"{row.score:,.1f}",stage), tags=("alt",) if row.rank % 2 == 0 else ())
+            tone = "cyan" if row.score > 0 else "negative" if row.score < 0 else "muted"
+            self.table.add((row.rank, opt.label, opt.selector, f"{opt.hours:g}", f"{opt.coins:,}",
+                            opt.cubes, opt.parts, stage), f"{row.score:,.1f}", tone, alternate=index % 2 == 1)
         rank_count = r.rows[-1].rank if r.rows else 0
         self.filter_summary.set(
             f"第 {self.season} 期・{rank_count} 個名次・{len(r.rows)} 條推薦規則・刷新前接受前 {min(settings.cutoff, rank_count)} 名"
@@ -684,20 +867,21 @@ class ResearchApp:
         for i, entry in enumerate(r.estimates):
             state = ("已達標" if entry.remaining == 0 else "無法估算" if entry.finish is None
                      else "期限內" if entry.finish <= deadline else "預估逾期")
-            tags = (("alt",) if i % 2 else ()) + (("late",) if state in ("無法估算","預估逾期") else ())
-            self.forecast_table.insert("", "end",
-                values=(entry.name,entry.remaining,f"{entry.daily:.3f}",
-                        f"{entry.needed_daily:.3f}" if entry.needed_daily is not None else "—",
-                        entry.finish.isoformat() if entry.finish is not None else "—",state),tags=tags)
+            tone = "positive" if state in ("已達標", "期限內") else "negative" if state == "預估逾期" else "muted"
+            self.forecast_table.add((entry.name, entry.remaining, f"{entry.daily:.3f}",
+                                     f"{entry.needed_daily:.3f}" if entry.needed_daily is not None else "—",
+                                     entry.finish.isoformat() if entry.finish is not None else "—"),
+                                    state, tone, alternate=i % 2 == 1)
         finishes = [e.finish for e in r.estimates]
-        overall = max(finishes).isoformat() if all(finishes) else "有目標無法估算"
+        overall = max(finishes).isoformat() if finishes and all(finishes) else "無法估算"
+        for variable, value in zip(self.forecast_cards, (overall, f"{r.daily_research:.1f} 項", f"{r.daily_coins:,.0f}",
+                                                        f"{r.daily_cubes:.1f}", f"{r.daily_parts:.1f}")):
+            variable.set(value)
         warning = "" if r.converged else "\n校正時順位循環變動，採用最後一輪的估算。"
         self.forecast_summary.set(
-            f"截止日 {deadline.isoformat()}　整體估計 {overall}\n"
+            f"截止日 {deadline.isoformat()}　每日心智單元 {r.daily_mind:.1f}　"
             f"原表參考性價比 {r.score_reference:,.2f}　刷新後 {r.score_after_refresh:,.2f}　"
-            f"估計使用刷新 {r.refresh_used:.1%}　過濾失敗 {r.refresh_failure:.2%}\n"
-            f"每日估計 {r.daily_research:.1f} 項　物資 {r.daily_coins:,.0f}　魔方 {r.daily_cubes:.1f}　"
-            f"部件 {r.daily_parts:.1f}　心智單元 {r.daily_mind:.1f}" + warning)
+            f"估計使用刷新 {r.refresh_used:.1%}　過濾失敗 {r.refresh_failure:.2%}" + warning)
 
     def copy_filter(self):
         if self.result is None or not self.result.filter_string:
