@@ -87,8 +87,8 @@ class ResearchApp:
     def __init__(self, root):
         self.root = root
         self.root.title(APP_NAME)
-        self.root.geometry("1220x780")
-        self.root.minsize(1060, 710)
+        self.root.geometry("1220x810")
+        self.root.minsize(1060, 760)
         self.result = None
         self.status = tk.StringVar(value="")
         self.filter_summary = tk.StringVar(value="")
@@ -102,6 +102,12 @@ class ResearchApp:
         tk.Label(top, text="輸入進度與偏好，產生 ALAS 自訂科研過濾器",
                  bg="#203B52", fg="#D8E8F3", font=("Microsoft JhengHei UI", 10)).pack(anchor="w")
 
+        footer = ttk.Frame(root, padding=(16, 0, 16, 10))
+        footer.pack(side="bottom", fill="x")
+        ttk.Label(footer, textvariable=self.status).pack(fill="x", pady=(0, 5))
+        self.compute_button = ttk.Button(footer, text="產生推薦", style="Accent.TButton", command=self.compute)
+        self.compute_button.pack(fill="x")
+
         self.notebook = ttk.Notebook(root)
         self.notebook.pack(fill="both", expand=True, padx=14, pady=(12, 7))
         self.inputs = ttk.Frame(self.notebook, padding=14)
@@ -113,12 +119,6 @@ class ResearchApp:
         self.build_inputs()
         self.build_ranking()
         self.build_forecast()
-
-        footer = ttk.Frame(root, padding=(16, 3, 16, 10))
-        footer.pack(fill="x")
-        ttk.Label(footer, textvariable=self.status).pack(side="left", fill="x", expand=True)
-        self.compute_button = ttk.Button(footer, text="產生推薦", style="Accent.TButton", command=self.compute)
-        self.compute_button.pack(side="right")
 
         try:
             profile = load_profile()
@@ -136,7 +136,8 @@ class ResearchApp:
         style.configure("Treeview", rowheight=26, background="#FFFFFF", fieldbackground="#FFFFFF",
                         foreground="#203447", font=("Microsoft JhengHei UI", 10))
         style.configure("Treeview.Heading", font=("Microsoft JhengHei UI", 10, "bold"))
-        style.configure("Accent.TButton", background="#245A82", foreground="white", padding=(18, 7))
+        style.configure("Accent.TButton", background="#245A82", foreground="white", padding=(18, 12),
+                        font=("Microsoft JhengHei UI", 12, "bold"))
         style.map("Accent.TButton", background=[("active", "#306F9D"), ("pressed", "#183E5E")])
         style.configure("Section.TLabel", font=("Microsoft JhengHei UI", 11, "bold"), foreground="#203B52")
         style.configure("Help.TLabel", font=("Microsoft JhengHei UI", 9), foreground="#435865")
